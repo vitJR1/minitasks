@@ -86,6 +86,41 @@ auto ProcComparer(const Snapshot& s) {
     };
 }
 
+// Sort values for calm sorting (see CalmSortRows): loads in percent steps,
+// bytes and rates on a log scale, counters exact, names as text.
+SortKind GroupSortValue(const AppGroup& g, ImGuiID col, double& v) {
+    switch (col) {
+        case ColCount: v = (double)g.procs.size(); return SortKind::Exact;
+        case ColCpu: v = g.cpu; return SortKind::Percent;
+        case ColMem: v = (double)g.mem; return SortKind::Log;
+        case ColGpu: v = g.gpu; return SortKind::Percent;
+        case ColGpuMem: v = (double)g.gpuMem; return SortKind::Log;
+        case ColDisk: v = g.ioBps; return SortKind::Log;
+        case ColNet: v = g.netRecvBps + g.netSendBps; return SortKind::Log;
+        case ColThreads: v = g.threads; return SortKind::Exact;
+        case ColHandles: v = g.handles; return SortKind::Exact;
+        default: return SortKind::Text;
+    }
+}
+
+SortKind ProcSortValue(const ProcInfo& p, ImGuiID col, double& v) {
+    switch (col) {
+        case ColCount: v = p.pid; return SortKind::Exact;
+        case ColCpu: v = p.cpu; return SortKind::Percent;
+        case ColMem: v = (double)p.privateWs; return SortKind::Log;
+        case ColGpu: v = p.gpu; return SortKind::Percent;
+        case ColGpuMem: v = (double)p.gpuMem; return SortKind::Log;
+        case ColDisk: v = p.ioBps; return SortKind::Log;
+        case ColNet: v = p.netRecvBps + p.netSendBps; return SortKind::Log;
+        case ColThreads: v = p.threads; return SortKind::Exact;
+        case ColHandles: v = p.handles; return SortKind::Exact;
+        default: return SortKind::Text;
+    }
+}
+
+uint64_t GroupSortKey(const AppGroup& g) { return HashKey(g.key); }
+uint64_t ProcSortKey(const ProcInfo& p) { return p.createTime * 31 + p.pid; }
+
 // The process and all its descendants, depth first.
 void CollectSubtree(const Snapshot& s, int i, std::vector<int>& out) {
     out.push_back(i);
@@ -293,6 +328,7 @@ void Ui::Open() {
         else if (tab == L"security") page_ = Page::Security;
         else if (tab == L"settings") page_ = Page::Settings;
         else if (tab == L"all") page_ = Page::All;
+        else if (tab == L"background") page_ = Page::Background;
     }
     if (const wchar_t* t = wcsstr(GetCommandLineW(), L"--test-capture=")) {
         const std::wstring exe = std::wstring(t + 15).substr(0, std::wstring(t + 15).find(L' '));
@@ -309,6 +345,19 @@ void Ui::Close() {
     if (!hwnd_) return;
     if (snap_ && !snap_->events.empty()) lastSeenEventId_ = snap_->events.back().id;
 #ifndef NDEBUG
+    // Test hook: how much rows moved (calm sorting vs. plain sorting by live values).
+    if (wcsstr(GetCommandLineW(), L"--test-sortlog")) {
+        wchar_t path[MAX_PATH];
+        GetTempPathW(MAX_PATH, path);
+        wcscat_s(path, L"minitasks-sort-test.txt");
+        if (FILE* f = _wfopen(path, L"w")) {
+            for (const auto& [name, st] : calm_)
+                fprintf(f, "%s: sorts %llu, rows moved: calm %llu, plain %llu\n", name.c_str(), (unsigned long long)st.sorts,
+                        (unsigned long long)st.movesCalm, (unsigned long long)st.movesRaw);
+            fputs(testTopRows_.c_str(), f);
+            fclose(f);
+        }
+    }
     // Test hook: summary of a capture for checks without screenshots.
     if (captureView_ && wcsstr(GetCommandLineW(), L"--test-capture=")) {
         wchar_t path[MAX_PATH];
@@ -371,6 +420,10 @@ bool Ui::WantsFrame() const {
 
 void Ui::Frame() {
     if (!hwnd_) return;
+#ifndef NDEBUG
+    static const bool keepDrawing = wcsstr(GetCommandLineW(), L"--test-sortlog") != nullptr;  // measurements run hidden
+    if (keepDrawing) occluded_ = false;
+#endif
     if (occluded_) {
         if (swapChain_->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED) {
             dirty_ = false;
@@ -1331,16 +1384,32 @@ void Ui::DrawGroupsTable(bool apps) {
     theme::HeadersRow();
 
     ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs();
-    SortRows(rows, s.groups, specs, CompareGroups, [&](const AppGroup& g) { return IsPinned(g.key); });
+    CalmSortState& calm = calm_[apps ? "apps" : "background"];
+    CalmSortRows(calm, rows, s.groups, specs, GroupSortKey, GroupSortValue, CompareGroups,
+                 [&](const AppGroup& g) { return IsPinned(g.key); });
     for (int gi : rows) {
         const AppGroup& g = s.groups[gi];
         DrawGroupRow(g);
         if (g.procs.size() > 1 && expanded_.count(g.key)) {
             std::vector<int> kids(g.procs);
-            SortRows(kids, s.procs, specs, CompareProcs, [](const ProcInfo&) { return false; });
+            CalmSortRows(calm, kids, s.procs, specs, ProcSortKey, ProcSortValue, CompareProcs, [](const ProcInfo&) { return false; });
             for (int pi : kids) DrawProcRow(s.procs[pi], RowKind::GroupChild);
         }
     }
+    CalmSortEndRows(calm);
+#ifndef NDEBUG
+    if (!apps && wcsstr(GetCommandLineW(), L"--test-sortlog")) {  // top 3 rows once per second
+        static double last = 0;
+        if (ImGui::GetTime() - last >= 1.0) {
+            last = ImGui::GetTime();
+            char line[256];
+            int n = snprintf(line, sizeof(line), "t=%4.0f:", ImGui::GetTime());
+            for (size_t i = 0; i < rows.size() && i < 3; ++i)
+                n += snprintf(line + n, sizeof(line) - n, "  %s %.1f%%", s.groups[rows[i]].displayName.c_str(), s.groups[rows[i]].cpu);
+            testTopRows_ += std::string(line) + "\n";
+        }
+    }
+#endif
     if (rows.empty()) {
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(1);
@@ -1398,6 +1467,7 @@ void Ui::DrawProcessTable() {
     ImGui::TableSetupColumn("Подпись", ImGuiTableColumnFlags_WidthFixed, 11.0f * em, ColSigner);
     theme::HeadersRow();
     ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs();
+    CalmSortState& calm = calm_[cfg_.treeView ? "tree" : "all"];
 
     struct Row {
         int idx;
@@ -1412,7 +1482,7 @@ void Ui::DrawProcessTable() {
         std::vector<int> idx;
         for (int i = 0; i < (int)s.procs.size(); ++i)
             if (MatchProc(s.procs[i])) idx.push_back(i);
-        SortRows(idx, s.procs, specs, cmp, pinFn);
+        CalmSortRows(calm, idx, s.procs, specs, ProcSortKey, ProcSortValue, cmp, pinFn);
         for (int i : idx) rows.push_back({i, 0, false, false});
     } else {
         // With a filter, keep a node if it or any descendant matches, and show it expanded.
@@ -1429,7 +1499,7 @@ void Ui::DrawProcessTable() {
                 if (s.procs[i].parent < 0) calc(calc, i);
         }
         auto emit = [&](auto& self, std::vector<int> sibs, int depth) -> void {
-            SortRows(sibs, s.procs, specs, cmp, pinFn);
+            CalmSortRows(calm, sibs, s.procs, specs, ProcSortKey, ProcSortValue, cmp, pinFn);
             for (int i : sibs) {
                 if (!visible[i]) continue;
                 const ProcInfo& p = s.procs[i];
@@ -1466,6 +1536,7 @@ void Ui::DrawProcessTable() {
         ImGui::TableSetColumnIndex(ColName);
         ImGui::TextDisabled("Ничего не найдено");
     }
+    CalmSortEndRows(calm);
     ImGui::EndTable();
 }
 

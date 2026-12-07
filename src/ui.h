@@ -12,6 +12,7 @@
 #include "capture.h"
 #include "config.h"
 #include "launch_log.h"
+#include "ui_helpers.h"
 #include "model.h"
 
 class Monitor;
@@ -193,6 +194,8 @@ private:
     bool captureView_ = false;
     int capSel_ = -1;
     bool capFollow_ = true;
+    std::unordered_map<std::string, uih::CalmSortState> calm_;  // per table: calm sorting state
+    std::string testTopRows_;  // Debug: top rows of the background table over time (--test-sortlog)
     std::string testCapture_;  // Debug test hook: "--test-capture=<exe name>"
     float titleBarH_ = 0;       // custom title bar height (client px), for WM_NCHITTEST
     float captionRight_ = 0;    // caption ends here; window buttons start

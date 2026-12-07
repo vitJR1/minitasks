@@ -126,32 +126,26 @@ void Ui::DrawNetworkPage() {
         auto c = byPid.find(pid);
         return c == byPid.end() ? (size_t)0 : c->second.size();
     };
-    if (ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs()) {
-        std::sort(rows.begin(), rows.end(), [&](int ia, int ib) {
-            const ProcInfo &a = s.procs[ia], &b = s.procs[ib];
-            for (int n = 0; n < specs->SpecsCount; ++n) {
-                const auto& sp = specs->Specs[n];
-                int c = 0;
-                switch (sp.ColumnUserID) {
-                    case NName: c = a.nameLower.compare(b.nameLower); break;
-                    case NPid: c = Cmp(a.pid, b.pid); break;
-                    case NRecv: c = Cmp(a.netRecvBps, b.netRecvBps); break;
-                    case NSend: c = Cmp(a.netSendBps, b.netSendBps); break;
-                    case NRecvTotal: c = Cmp(a.netRecvTotal, b.netRecvTotal); break;
-                    case NSendTotal: c = Cmp(a.netSendTotal, b.netSendTotal); break;
-                    case NTotal: c = Cmp(a.netRecvTotal + a.netSendTotal, b.netRecvTotal + b.netSendTotal); break;
-                    case NConns: c = Cmp(connCount(a.pid), connCount(b.pid)); break;
-                    case NSigner: c = a.signer.compare(b.signer); break;
-                }
-                if (c) return sp.SortDirection == ImGuiSortDirection_Ascending ? c < 0 : c > 0;
+    // Calm sorting: smoothed values with sticky steps, frozen while the mouse is over the table.
+    CalmSortState& calm = calm_["network"];
+    CalmSortRows(
+        calm, rows, s.procs, ImGui::TableGetSortSpecs(), [](const ProcInfo& p) { return p.createTime * 31 + p.pid; },
+        [&](const ProcInfo& p, ImGuiID col, double& v) {
+            switch (col) {
+                case NPid: v = p.pid; return SortKind::Exact;
+                case NRecv: v = p.netRecvBps; return SortKind::Log;
+                case NSend: v = p.netSendBps; return SortKind::Log;
+                case NRecvTotal: v = (double)p.netRecvTotal; return SortKind::Log;
+                case NSendTotal: v = (double)p.netSendTotal; return SortKind::Log;
+                case NTotal: v = (double)(p.netRecvTotal + p.netSendTotal); return SortKind::Log;
+                case NConns: v = (double)connCount(p.pid); return SortKind::Exact;
+                default: return SortKind::Text;
             }
-            // Busy first when equal: total traffic, then connections.
-            if (a.netRecvTotal + a.netSendTotal != b.netRecvTotal + b.netSendTotal)
-                return a.netRecvTotal + a.netSendTotal > b.netRecvTotal + b.netSendTotal;
-            return connCount(a.pid) > connCount(b.pid);
-        });
-        specs->SpecsDirty = false;
-    }
+        },
+        [](const ProcInfo& a, const ProcInfo& b, ImGuiID col) {
+            return col == NSigner ? a.signer.compare(b.signer) : a.nameLower.compare(b.nameLower);
+        },
+        [](const ProcInfo&) { return false; });
 
     const float arrowW = ImGui::CalcTextSize("▶").x;
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
@@ -260,5 +254,6 @@ void Ui::DrawNetworkPage() {
         ImGui::TableSetColumnIndex(NName);
         ImGui::TextDisabled(filterLower_.empty() ? "Нет сетевой активности" : "Ничего не найдено");
     }
+    CalmSortEndRows(calm);
     ImGui::EndTable();
 }
