@@ -1681,7 +1681,7 @@ void Ui::DrawPopups() {
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Глушит только «ресурсоёмкое» и «долгую нагрузку».\nПризнаки майнера, пула, маскировки и клиппера проверяются всегда.");
         }
-        if (ImGui::MenuItem("Отслеживать пакеты (как Wireshark)…")) {
+        if (ImGui::MenuItem("Отслеживать пакеты…")) {
             std::vector<uint32_t> pids;
             for (auto& p : t.pids) pids.push_back(p.first);
             StartCapture(t.isGroup ? t.key : std::string(), t.name, pids);

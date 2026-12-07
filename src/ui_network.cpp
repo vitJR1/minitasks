@@ -232,7 +232,7 @@ void Ui::DrawNetworkPage() {
                 }
                 StartCapture(key, label, pids);
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Отслеживать пакеты приложения, как в Wireshark");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Отслеживать пакеты приложения");
         }
         ImGui::PopID();
 
