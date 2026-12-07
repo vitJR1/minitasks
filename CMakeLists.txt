@@ -31,6 +31,8 @@ add_executable(minitasks WIN32
     src/ui_settings.cpp
     src/ui_autoruns.cpp
     src/util.cpp
+    src/avatar.cpp
+    assets/minitasks.rc
     src/crash_handler.cpp
     ${IMGUI_DIR}/imgui.cpp
     ${IMGUI_DIR}/imgui_draw.cpp
@@ -50,7 +52,7 @@ target_compile_options(minitasks PRIVATE /utf-8 /W3 /permissive-)
 
 # D3D11 and the shader compiler are loaded only when the window is first opened,
 # so a tray-only background run never maps them.
-target_link_libraries(minitasks PRIVATE d3d11 d3dcompiler dwmapi version tdh taskschd wbemuuid pdh dxgi wintrust crypt32 iphlpapi ws2_32 psapi delayimp)
+target_link_libraries(minitasks PRIVATE d3d11 d3dcompiler dwmapi version tdh taskschd wbemuuid pdh dxgi wintrust crypt32 iphlpapi ws2_32 psapi windowscodecs delayimp)
 target_link_options(minitasks PRIVATE
     /DELAYLOAD:d3d11.dll
     /DELAYLOAD:d3dcompiler_47.dll

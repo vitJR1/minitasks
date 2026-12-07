@@ -19,6 +19,8 @@
 #include "security.h"
 #include "signature.h"
 #include "elevation.h"
+#include "avatar.h"
+#include "../assets/resource.h"
 #include "instance.h"
 #include "util.h"
 
@@ -191,6 +193,7 @@ void Ui::Open() {
         wc.hInstance = inst;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         wc.lpszClassName = kUiClass;
+        wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(IDI_APP));
         RegisterClassExW(&wc);
         registered = true;
     }
@@ -229,8 +232,11 @@ void Ui::Open() {
         return;
     }
 
-    iconBig_ = CreateLoadIcon(GetSystemMetrics(SM_CXICON), 0.35f, 0.65f);
-    iconSmall_ = CreateLoadIcon(GetSystemMetrics(SM_CXSMICON), 0.35f, 0.65f);
+    iconBig_ = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
+                                 GetSystemMetrics(SM_CYICON), 0);
+    iconSmall_ = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+                                   GetSystemMetrics(SM_CYSMICON), 0);
+    CreateAvatarTexture();
     SendMessageW(hwnd_, WM_SETICON, ICON_BIG, (LPARAM)iconBig_);
     SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, (LPARAM)iconSmall_);
 
@@ -467,7 +473,45 @@ bool Ui::CreateDevice() {
     return true;
 }
 
+// The avatar as a D3D11 texture with mipmaps (it is drawn much smaller than 256 px).
+void Ui::CreateAvatarTexture() {
+    std::vector<uint8_t> rgba;
+    int w = 0, h = 0;
+    if (!device_ || !LoadAvatarRGBA(rgba, w, h)) return;
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = (UINT)w;
+    td.Height = (UINT)h;
+    td.MipLevels = 0;  // full chain
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    td.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+    ID3D11Texture2D* tex = nullptr;
+    if (FAILED(device_->CreateTexture2D(&td, nullptr, &tex))) return;
+    context_->UpdateSubresource(tex, 0, nullptr, rgba.data(), (UINT)w * 4, 0);
+    D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
+    sd.Format = td.Format;
+    sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    sd.Texture2D.MipLevels = (UINT)-1;
+    if (SUCCEEDED(device_->CreateShaderResourceView(tex, &sd, &avatarSrv_))) context_->GenerateMips(avatarSrv_);
+    tex->Release();
+}
+
+void Ui::DrawAvatar(ImDrawList* dl, const ImVec2& p, float size) const {
+    if (avatarSrv_) {
+        dl->AddImage(ImTextureRef((ImTextureID)(intptr_t)avatarSrv_), p, ImVec2(p.x + size, p.y + size));
+    } else {  // fallback: accent circle
+        dl->AddCircleFilled(ImVec2(p.x + size * 0.5f, p.y + size * 0.5f), size * 0.5f, ImGui::GetColorU32(theme::kAccent), 48);
+    }
+}
+
 void Ui::DestroyDevice() {
+    if (avatarSrv_) {
+        avatarSrv_->Release();
+        avatarSrv_ = nullptr;
+    }
     DestroyRenderTarget();
     if (swapChain_) { swapChain_->Release(); swapChain_ = nullptr; }
     if (context_) { context_->Release(); context_ = nullptr; }
@@ -822,7 +866,8 @@ void Ui::DrawTitleBar() {
     const float cy = o.y + h * 0.5f;
     static const bool elevated = IsElevated();
 
-    dl->AddCircleFilled(ImVec2(o.x + 24 * sc, cy), 6.5f * sc, ImGui::GetColorU32(theme::kAccent), 24);
+    const float logo = 22 * sc;
+    DrawAvatar(dl, ImVec2(o.x + 14 * sc, cy - logo * 0.5f), logo);
     ImFont* bold = theme::Bold() ? theme::Bold() : ImGui::GetFont();
     const float fs = ImGui::GetFontSize();
     const ImVec2 ts = bold->CalcTextSizeA(fs, FLT_MAX, 0, "minitasks");
@@ -871,20 +916,37 @@ void Ui::DrawSidebar() {
     {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        const float r = em * 1.3f;
-        dl->AddCircleFilled(ImVec2(p.x + r, p.y + r), r, ImGui::GetColorU32(theme::kAccent), 48);
-        ImGui::PushFont(theme::Bold(), ImGui::GetStyle().FontSizeBase * 1.35f);
-        const ImVec2 ts = ImGui::CalcTextSize("m");
-        dl->AddText(ImVec2(p.x + r - ts.x * 0.5f, p.y + r - ts.y * 0.55f), IM_COL32_WHITE, "m");
+        const float av = em * 3.0f;  // avatar size
+        // Soft accent halo behind the avatar, then the picture.
+        const ImVec2 c(p.x + av * 0.5f, p.y + av * 0.5f);
+        for (int i = 1; i <= 5; ++i)
+            dl->AddCircleFilled(c, av * 0.5f + i * 1.6f * sc, ImGui::GetColorU32(ImVec4(0.20f, 0.45f, 0.95f, 0.035f)), 48);
+        DrawAvatar(dl, p, av);
+
+        // Two lines (name, status) centered on the avatar's middle.
+        const float fsTitle = ImGui::GetStyle().FontSizeBase * 1.15f, fsSub = ImGui::GetStyle().FontSizeBase * 0.88f;
+        ImGui::PushFont(theme::Bold(), fsTitle);
+        const float hTitle = ImGui::GetTextLineHeight();
         ImGui::PopFont();
-        ImGui::Dummy(ImVec2(2 * r, 2 * r));
-        ImGui::SameLine(0, 10 * sc);
-        ImGui::BeginGroup();
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + r * 0.1f);
-        theme::Title("minitasks", 1.12f);
-        if (elevated) ImGui::TextColored(theme::kGreen, "администратор · ETW");
-        else ImGui::TextDisabled("обычный режим");
-        ImGui::EndGroup();
+        ImGui::PushFont(nullptr, fsSub);
+        const float hSub = ImGui::GetTextLineHeight();
+        ImGui::PopFont();
+        const float gapLines = 2 * sc;
+        const float x = p.x + av + 12 * sc;
+        const float y0 = p.y + (av - (hTitle + gapLines + hSub)) * 0.5f;
+        ImGui::SetCursorScreenPos(ImVec2(x, y0));
+        theme::Title("minitasks", 1.15f);
+        ImGui::SetCursorScreenPos(ImVec2(x, y0 + hTitle + gapLines));
+        ImGui::PushFont(nullptr, fsSub);
+        const ImVec4 stCol = elevated ? theme::kGreen : theme::kTextDim;
+        const float dotR = 3.5f * sc;
+        const ImVec2 dp = ImGui::GetCursorScreenPos();
+        dl->AddCircleFilled(ImVec2(dp.x + dotR, dp.y + hSub * 0.5f), dotR, ImGui::GetColorU32(stCol), 16);
+        ImGui::SetCursorScreenPos(ImVec2(dp.x + dotR * 2 + 6 * sc, dp.y));
+        ImGui::TextColored(stCol, "%s", elevated ? "администратор" : "обычный режим");
+        ImGui::PopFont();
+        ImGui::SetCursorScreenPos(p);
+        ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, av));
     }
     ImGui::Dummy(ImVec2(0, 10 * sc));
 

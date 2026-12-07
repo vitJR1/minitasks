@@ -18,6 +18,9 @@ struct ID3D11Device;
 struct ID3D11DeviceContext;
 struct IDXGISwapChain;
 struct ID3D11RenderTargetView;
+struct ID3D11ShaderResourceView;
+struct ImDrawList;
+struct ImVec2;
 struct ImGuiTableSortSpecs;
 struct AutoScanJob;  // ui_autoruns.cpp
 
@@ -65,6 +68,8 @@ private:
     void DestroyDevice();
     void CreateRenderTarget();
     void DestroyRenderTarget();
+    void CreateAvatarTexture();
+    void DrawAvatar(ImDrawList* dl, const ImVec2& p, float size) const;
     void ApplyStyle(float scale);
     void LoadFonts();
 
@@ -136,6 +141,7 @@ private:
     ID3D11DeviceContext* context_ = nullptr;
     IDXGISwapChain* swapChain_ = nullptr;
     ID3D11RenderTargetView* rtv_ = nullptr;
+    ID3D11ShaderResourceView* avatarSrv_ = nullptr;
     HICON iconBig_ = nullptr, iconSmall_ = nullptr;
     UINT resizeW_ = 0, resizeH_ = 0;
     float pendingDpiScale_ = 0;

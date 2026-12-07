@@ -3,6 +3,7 @@
 // eat CPU/RAM. The ImGui window is created only while it is open.
 
 #include <windows.h>
+#include <objbase.h>
 #include <shellapi.h>
 
 #include <cmath>
@@ -15,6 +16,7 @@
 #include "elevation.h"
 #include "imgui_impl_win32.h"
 #include "instance.h"
+#include "../assets/resource.h"
 #include "monitor.h"
 #include "signature.h"
 #include "tray.h"
@@ -228,6 +230,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     // Elevated helper run for the autostart task (one UAC prompt), then exit.
     if (int code = 0; HandleAutostartCommand(cmdLine, code)) return code;
 
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // WIC (avatar), shell
+
     // After "restart as administrator" the old instance needs a moment to exit.
     WaitForPreviousInstance(cmdLine);
     TerminateOldInstance(cmdLine, kHostClass);  // "--replace-pid": replacing an old elevated version
@@ -262,6 +266,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     wc.lpfnWndProc = HostWndProc;
     wc.hInstance = inst;
     wc.lpszClassName = kHostClass;
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(IDI_APP));
     RegisterClassExW(&wc);
     // A hidden top-level window (not message-only: it must receive TaskbarCreated).
     app.host = CreateWindowExW(0, kHostClass, L"minitasks", WS_OVERLAPPED, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
