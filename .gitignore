@@ -1,0 +1,20 @@
+# Build output
+/build/
+/out/
+/dist/
+*.obj
+*.pdb
+*.ilk
+*.exe
+*.exe.old*
+*.exe.prev
+
+# IDE / editor
+/.vs/
+/.vscode/
+*.user
+*.suo
+
+# OS
+Thumbs.db
+desktop.ini
