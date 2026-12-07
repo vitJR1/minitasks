@@ -24,11 +24,15 @@ add_executable(minitasks WIN32
     src/instance.cpp
     src/autoruns.cpp
     src/gpu.cpp
+    src/network.cpp
+    src/capture.cpp
     src/signature.cpp
     src/security.cpp
     src/clipboard_watch.cpp
     src/ui_security.cpp
     src/ui_settings.cpp
+    src/ui_network.cpp
+    src/ui_capture.cpp
     src/ui_autoruns.cpp
     src/util.cpp
     src/avatar.cpp

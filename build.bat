@@ -16,9 +16,12 @@ rem vcvars64.bat breaks on some user PATH values, so start it from a minimal PAT
 set "PATH=%SystemRoot%\system32;%SystemRoot%;%SystemRoot%\System32\WindowsPowerShell\v1.0;%ProgramFiles(x86)%\Microsoft Visual Studio\Installer"
 call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 
-rem English compiler messages: Ninja tracks header dependencies by parsing
-rem "Note: including file:" lines; localized ones silently break incremental
-rem builds (stale objects with old struct layouts).
+rem Ninja tracks header dependencies by parsing the compiler's localized
+rem "including file" notes. cl writes them in the console code page, so pin it
+rem to UTF-8: otherwise builds started from different shells disagree with the
+rem prefix CMake recorded and headers silently stop triggering rebuilds
+rem (stale objects with old struct layouts -> heap corruption).
+chcp 65001 >nul
 set "VSLANG=1033"
 
 set "BUILD_DIR=%~dp0build\%CONFIG%"

@@ -31,6 +31,10 @@ std::string LowerUtf8(std::string_view s) { return ToUtf8(ToLowerW(FromUtf8(s)))
 std::string FormatBytes(uint64_t bytes) {
     char buf[32];
     double mb = bytes / (1024.0 * 1024.0);
+    if (bytes < 1024 * 1024 && bytes > 0) {  // small amounts (network) read better in KB
+        snprintf(buf, sizeof(buf), bytes < 1024 ? "%.0f Б" : "%.0f КБ", bytes < 1024 ? (double)bytes : bytes / 1024.0);
+        return buf;
+    }
     if (mb < 1024.0)
         snprintf(buf, sizeof(buf), "%.1f МБ", mb);
     else
@@ -40,11 +44,13 @@ std::string FormatBytes(uint64_t bytes) {
 
 std::string FormatRate(double bytesPerSec) {
     char buf[32];
-    double mb = bytesPerSec / (1024.0 * 1024.0);
-    if (mb < 0.05)
-        snprintf(buf, sizeof(buf), "0 МБ/с");
+    const double kb = bytesPerSec / 1024.0;
+    if (kb < 0.5)
+        snprintf(buf, sizeof(buf), bytesPerSec >= 1 ? "<1 КБ/с" : "0 КБ/с");
+    else if (kb < 1000)
+        snprintf(buf, sizeof(buf), "%.0f КБ/с", kb);
     else
-        snprintf(buf, sizeof(buf), "%.1f МБ/с", mb);
+        snprintf(buf, sizeof(buf), "%.1f МБ/с", kb / 1024.0);
     return buf;
 }
 

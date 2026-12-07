@@ -40,7 +40,7 @@ private:
                const ProcInfo* p, const std::string& name = {}, const std::string& exe = {});
     void AppendLog(const Finding& f);
     void LoadLog();
-    void SampleNetwork();
+    void SampleNetwork(const Snapshot& snap);
 
     std::unordered_map<uint64_t, ProcState> procs_;
     std::unordered_map<std::string, GroupState> groups_;
@@ -65,6 +65,8 @@ private:
 // Shared with the UI (history tab): miner arguments, pool or wallet in a command line.
 // Returns the reason or "".
 std::string MinerCommandLineReason(const std::string& cmdLine);
+// Typical mining-pool port (3333, 4444, 14444, ...).
+bool IsMiningPoolPort(uint16_t port);
 // Game by install location (Steam, Epic, Riot, GOG, ...) or known executable name.
 bool IsGameExecutable(const std::string& pathLower);
 // Human-readable list of Suspicion bits; `severity` gets 0 (none), 2 or 3.

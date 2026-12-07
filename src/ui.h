@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "autoruns.h"
+#include "capture.h"
 #include "config.h"
 #include "launch_log.h"
 #include "model.h"
@@ -111,6 +112,11 @@ private:
 
     // "Security" page (ui_security.cpp)
     void DrawSecurityPage();
+    void DrawNetworkPage();  // ui_network.cpp
+    // Packet capture (ui_capture.cpp); empty groupKey = just these PIDs.
+    void StartCapture(const std::string& groupKey, const std::string& name, const std::vector<uint32_t>& pids);
+    void StopCapture();
+    void DrawCaptureView();
     const ProcInfo* FindProc(uint32_t pid, uint64_t create) const;
     void SuspicionBadge(uint32_t bits);
 
@@ -171,13 +177,23 @@ private:
     bool settingsFresh_ = false;  // autostart state re-read when the page opens
 
     std::unordered_set<uint64_t> collapsed_;  // tree nodes the user collapsed (TreeKey)
-    enum class Page { Apps, Background, All, Autoruns, History, Security, Settings };
+    enum class Page { Apps, Background, All, Autoruns, History, Network, Security, Settings };
     Page page_ = Page::Apps;
     Page lastPage_ = Page::Apps;
     bool selectAllTab_ = false;               // switch to "All processes" on the next frame
     // Last ~90 s of totals for the metric cards' charts.
-    std::deque<float> hCpu_, hMem_, hGpu_, hVram_, hDisk_;
+    std::deque<float> hCpu_, hMem_, hGpu_, hVram_, hDisk_, hNet_;
     bool journalOpen_ = false;
+    std::unordered_set<uint64_t> netExpanded_;  // network page: processes showing their connections
+    bool netShowClosed_ = false;
+    std::unique_ptr<PacketCapture> capture_;
+    std::vector<CapturedPacket> packets_;
+    std::string captureKey_, captureName_, captureError_;
+    uint64_t captureStartFt_ = 0;
+    bool captureView_ = false;
+    int capSel_ = -1;
+    bool capFollow_ = true;
+    std::string testCapture_;  // Debug test hook: "--test-capture=<exe name>"
     float titleBarH_ = 0;       // custom title bar height (client px), for WM_NCHITTEST
     float captionRight_ = 0;    // caption ends here; window buttons start
     bool journalInit_ = false;

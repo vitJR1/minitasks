@@ -21,7 +21,9 @@ inline const ImVec4 kYellow(0.98f, 0.75f, 0.30f, 1.0f);
 inline const ImVec4 kRed(0.94f, 0.40f, 0.40f, 1.0f);
 inline const ImVec4 kPurple(0.66f, 0.52f, 0.98f, 1.0f);
 inline const ImVec4 kTeal(0.30f, 0.80f, 0.86f, 1.0f);
+inline const ImVec4 kPink(0.95f, 0.47f, 0.72f, 1.0f);
 
+inline constexpr const char* kIconNetwork = "\xEE\x9D\xB4";  // U+E774 globe
 // Icons (Segoe Fluent Icons / Segoe MDL2 Assets, merged into the main font)
 inline constexpr const char* kIconApps = "";
 inline constexpr const char* kIconBackground = "";
@@ -44,6 +46,8 @@ inline constexpr const char* kIconShield = "";
 void Apply(float scale);       // style, colors, sizes
 void SetBoldFont(ImFont* f);
 ImFont* Bold();
+void SetMonoFont(ImFont* f);
+ImFont* Mono();  // monospace (hex dumps); falls back to the main font
 float Scale();
 
 // Card = child window whose body and shadow are drawn behind it.
@@ -54,7 +58,7 @@ void NeuRect(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, ImU32 fill);
 // Left navigation item: icon, label, optional counter badge.
 bool NavItem(const char* icon, const char* label, const char* badge, bool selected, bool badgeAlert = false);
 // Pill-shaped button.
-bool PillButton(const char* label, bool accent = false);
+bool PillButton(const char* label, bool accent = false, bool compact = false);  // compact: for table rows
 // Area chart of the last values (right-aligned, scrolls left).
 void Sparkline(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::deque<float>& v, size_t capacity, float maxValue,
                const ImVec4& color);

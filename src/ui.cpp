@@ -36,7 +36,8 @@ constexpr double kActiveAfterInputSec = 1.0;  // keep rendering this long after 
 // Column user IDs; also the declaration order (TableSetColumnIndex uses it).
 // Group tables use the first 8, the "All processes" table all 10.
 enum Col : ImGuiID {
-    ColPin = 0, ColName, ColCount, ColCpu, ColMem, ColGpu, ColGpuMem, ColDisk, ColThreads, ColHandles, ColParent, ColPath, ColSigner
+    ColPin = 0, ColName, ColCount, ColCpu, ColMem, ColGpu, ColGpuMem, ColDisk, ColNet, ColThreads, ColHandles, ColParent, ColPath,
+    ColSigner
 };
 
 int CompareGroups(const AppGroup& a, const AppGroup& b, ImGuiID col) {
@@ -48,6 +49,7 @@ int CompareGroups(const AppGroup& a, const AppGroup& b, ImGuiID col) {
         case ColGpu: return Cmp(a.gpu, b.gpu);
         case ColGpuMem: return Cmp(a.gpuMem, b.gpuMem);
         case ColDisk: return Cmp(a.ioBps, b.ioBps);
+        case ColNet: return Cmp(a.netRecvBps + a.netSendBps, b.netRecvBps + b.netSendBps);
         case ColThreads: return Cmp(a.threads, b.threads);
         case ColHandles: return Cmp(a.handles, b.handles);
         default: return 0;
@@ -63,6 +65,7 @@ int CompareProcs(const ProcInfo& a, const ProcInfo& b, ImGuiID col) {
         case ColGpu: return Cmp(a.gpu, b.gpu);
         case ColGpuMem: return Cmp(a.gpuMem, b.gpuMem);
         case ColDisk: return Cmp(a.ioBps, b.ioBps);
+        case ColNet: return Cmp(a.netRecvBps + a.netSendBps, b.netRecvBps + b.netSendBps);
         case ColThreads: return Cmp(a.threads, b.threads);
         case ColHandles: return Cmp(a.handles, b.handles);
         case ColPath: return _wcsicmp(a.path.c_str(), b.path.c_str());
@@ -115,6 +118,21 @@ void HeatBg(double frac) {
     const float f = (float)std::min(frac, 1.0);
     ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg,
                            ImGui::GetColorU32(ImVec4(0.95f, 0.65f - 0.30f * f, 0.15f, 0.08f + 0.40f * f)));
+}
+
+// Network cell: total rate, details in the tooltip; "—" without ETW.
+void NetCell(double recv, double send, uint64_t recvTotal, uint64_t sendTotal, bool available) {
+    if (!available) {
+        TextRight("—");
+        if (ItemHoveredRaw()) ImGui::SetTooltip("Скорость по процессам видна с правами администратора (ETW)");
+        return;
+    }
+    HeatBg((recv + send) / (10.0 * 1024 * 1024));
+    TextRight(FormatRate(recv + send).c_str());
+    if (ItemHoveredRaw())
+        ImGui::SetTooltip("Сейчас:  ↓ %s   ↑ %s\nС запуска minitasks:  принято %s,  отдано %s,  всего %s",
+                          FormatRate(recv).c_str(), FormatRate(send).c_str(), FormatBytes(recvTotal).c_str(),
+                          FormatBytes(sendTotal).c_str(), FormatBytes(recvTotal + sendTotal).c_str());
 }
 
 ImVec4 LoadColor(float frac) {
@@ -264,10 +282,22 @@ void Ui::Open() {
         else if (wcscmp(tab, L"autoruns") == 0) page_ = Page::Autoruns;
         else if (wcscmp(tab, L"security") == 0) page_ = Page::Security;
         else if (wcscmp(tab, L"settings") == 0) page_ = Page::Settings;
+        else if (wcscmp(tab, L"network") == 0) page_ = Page::Network;
         else page_ = Page::All;
     }
-    if (wcsstr(GetCommandLineW(), L"--test-tab=history")) page_ = Page::History;
-    if (wcsstr(GetCommandLineW(), L"--test-tab=autoruns")) page_ = Page::Autoruns;
+    if (const wchar_t* t = wcsstr(GetCommandLineW(), L"--test-tab=")) {
+        const std::wstring tab = std::wstring(t + 11).substr(0, std::wstring(t + 11).find(L' '));
+        if (tab == L"history") page_ = Page::History;
+        else if (tab == L"autoruns") page_ = Page::Autoruns;
+        else if (tab == L"network") page_ = Page::Network;
+        else if (tab == L"security") page_ = Page::Security;
+        else if (tab == L"settings") page_ = Page::Settings;
+        else if (tab == L"all") page_ = Page::All;
+    }
+    if (const wchar_t* t = wcsstr(GetCommandLineW(), L"--test-capture=")) {
+        const std::wstring exe = std::wstring(t + 15).substr(0, std::wstring(t + 15).find(L' '));
+        testCapture_ = LowerUtf8(ToUtf8(L"\\" + exe));
+    }
 #endif
 
     ShowWindow(hwnd_, SW_SHOWNORMAL);
@@ -278,6 +308,29 @@ void Ui::Close() {
     closeRequested_ = false;
     if (!hwnd_) return;
     if (snap_ && !snap_->events.empty()) lastSeenEventId_ = snap_->events.back().id;
+#ifndef NDEBUG
+    // Test hook: summary of a capture for checks without screenshots.
+    if (captureView_ && wcsstr(GetCommandLineW(), L"--test-capture=")) {
+        wchar_t path[MAX_PATH];
+        GetTempPathW(MAX_PATH, path);
+        wcscat_s(path, L"minitasks-capture-test.txt");
+        if (FILE* f = _wfopen(path, L"w")) {
+            fprintf(f, "error: %s\nrunning: %d\nseen frames: %llu\nmatched: %zu\n", captureError_.c_str(), capture_ ? 1 : 0,
+                    capture_ ? (unsigned long long)capture_->Seen() : 0ull, packets_.size());
+            int n = 0;
+            for (const CapturedPacket& p : packets_) {
+                if (n++ >= 25) break;
+                fprintf(f, "%s %s %s:%u -> %s:%u len %u | %s\n", p.out ? "OUT" : "IN ", ProtoName(p.proto), p.src.c_str(), p.sport,
+                        p.dst.c_str(), p.dport, p.len, p.info.c_str());
+            }
+            for (const CapturedPacket& p : packets_)
+                if (p.info.find("ClientHello") != std::string::npos) fprintf(f, "SNI: %s\n", p.info.c_str());
+            fclose(f);
+        }
+    }
+#endif
+    StopCapture();
+    captureView_ = false;
 
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
@@ -307,6 +360,7 @@ void Ui::OnSnapshot(std::shared_ptr<const Snapshot> s) {
     push(hGpu_, snap_->gpuTotal);
     push(hVram_, snap_->gpuMemTotal ? (float)(100.0 * snap_->gpuMemUsed / snap_->gpuMemTotal) : 0);
     push(hDisk_, (float)(disk / (1024.0 * 1024.0)));
+    push(hNet_, (float)((snap_->netRecvBps + snap_->netSendBps) / (1024.0 * 1024.0)));
     dirty_ = true;
 }
 
@@ -567,6 +621,7 @@ void Ui::LoadFonts() {
     if (!bold) bold = add(L"segoeuib.ttf", false);
     if (bold) addIcons();
     theme::SetBoldFont(bold ? bold : main);
+    theme::SetMonoFont(add(L"consola.ttf", false));
 }
 
 // ---------------------------------------------------------------------------
@@ -790,7 +845,22 @@ void Ui::Draw() {
         selectAllTab_ = false;
     }
     DrawTitleBar();
+    if (!testCapture_.empty() && snap_) {  // Debug test hook
+        for (const AppGroup& g : snap_->groups)
+            if (g.key.size() >= testCapture_.size() && g.key.compare(g.key.size() - testCapture_.size(), testCapture_.size(), testCapture_) == 0) {
+                std::vector<uint32_t> pids;
+                for (int i : g.procs) pids.push_back(snap_->procs[i].pid);
+                StartCapture(g.key, g.displayName, pids);
+                lastPage_ = Page::Network;
+                break;
+            }
+        testCapture_.clear();
+    }
     if (page_ != lastPage_) {
+        if (lastPage_ == Page::Network && captureView_) {  // capture runs only while its view is open
+            StopCapture();
+            captureView_ = false;
+        }
         lastPage_ = page_;
         settingsFresh_ = false;
     }
@@ -838,6 +908,10 @@ void Ui::Draw() {
         case Page::History:
             DrawContentHeader("История запусков", "кто что запустил с момента старта minitasks");
             DrawHistoryTab();
+            break;
+        case Page::Network:
+            DrawContentHeader("Сеть", "трафик и соединения по процессам");
+            DrawNetworkPage();
             break;
         case Page::Settings:
             DrawContentHeader("Настройки", "изменения применяются сразу");
@@ -970,6 +1044,7 @@ void Ui::DrawSidebar() {
     nav(theme::kIconList, "Все процессы", b3, Page::All);
     nav(theme::kIconPower, "Автозагрузка", b4, Page::Autoruns);
     nav(theme::kIconHistory, "История запусков", "", Page::History);
+    nav(theme::kIconNetwork, "Сеть", "", Page::Network);
     {
         int high = 0, warn = 0;
         for (const Finding& f : s.findings) {
@@ -1025,7 +1100,7 @@ void Ui::DrawMetrics() {
     const float sc = dpiScale_;
     const float em = ImGui::GetFontSize();
     const float gap = 18 * sc;
-    const int n = 5;
+    const int n = 6;
     const float w = (ImGui::GetContentRegionAvail().x - gap * (n - 1)) / n;
     const float h = 8.0f * em;
     char v[64], sub[160];
@@ -1059,6 +1134,14 @@ void Ui::DrawMetrics() {
     for (float x : hDisk_) diskMax = std::max(diskMax, x);
     MetricCard("##m_disk", theme::kIconDisk, "Диск", FormatRate(disk), "чтение + запись", hDisk_, diskMax * 1.15f, theme::kYellow,
                w, h);
+    ImGui::SameLine(0, gap);
+
+    float netMax = 0.1f;
+    for (float x : hNet_) netMax = std::max(netMax, x);
+    snprintf(sub, sizeof(sub), "Σ %s  (↓ %s  ↑ %s)", FormatBytes(s.netRecvTotal + s.netSendTotal).c_str(),
+             FormatBytes(s.netRecvTotal).c_str(), FormatBytes(s.netSendTotal).c_str());
+    MetricCard("##m_net", theme::kIconNetwork, "Сеть", FormatRate(s.netRecvBps + s.netSendBps), sub, hNet_, netMax * 1.15f,
+               theme::kPink, w, h);
     ImGui::Dummy(ImVec2(0, gap * 0.4f));
 }
 
@@ -1228,7 +1311,7 @@ void Ui::DrawGroupsTable(bool apps) {
     const ImGuiTableFlags flags = ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable | ImGuiTableFlags_Hideable |
                                   ImGuiTableFlags_Sortable | ImGuiTableFlags_SortMulti | ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit;
-    if (!ImGui::BeginTable(apps ? "apps_tbl" : "bg_tbl", 10, flags)) return;
+    if (!ImGui::BeginTable(apps ? "apps_tbl" : "bg_tbl", 11, flags)) return;
     const ImGuiTableColumnFlags num = ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_PreferSortDescending;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Закреплено", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort |
@@ -1242,6 +1325,7 @@ void Ui::DrawGroupsTable(bool apps) {
     ImGui::TableSetupColumn("GPU", num, 4.5f * em, ColGpu);
     ImGui::TableSetupColumn("Видеопамять", num, 6.5f * em, ColGpuMem);
     ImGui::TableSetupColumn("Диск", num, 5.5f * em, ColDisk);
+    ImGui::TableSetupColumn("Сеть", num, 5.5f * em, ColNet);
     ImGui::TableSetupColumn("Потоки", num | ImGuiTableColumnFlags_DefaultHide, 4.5f * em, ColThreads);
     ImGui::TableSetupColumn("Дескрипторы", num | ImGuiTableColumnFlags_DefaultHide, 6.5f * em, ColHandles);
     theme::HeadersRow();
@@ -1291,7 +1375,7 @@ void Ui::DrawProcessTable() {
                                   ImGuiTableFlags_Sortable | ImGuiTableFlags_SortMulti | ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit;
     // Different IDs so list and tree keep their own column layout and sorting.
-    if (!ImGui::BeginTable(cfg_.treeView ? "tree_tbl" : "all_tbl", 13, flags)) return;
+    if (!ImGui::BeginTable(cfg_.treeView ? "tree_tbl" : "all_tbl", 14, flags)) return;
     const ImGuiTableColumnFlags num = ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_PreferSortDescending;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Закреплено", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort |
@@ -1306,6 +1390,7 @@ void Ui::DrawProcessTable() {
     ImGui::TableSetupColumn("GPU", num, 4.5f * em, ColGpu);
     ImGui::TableSetupColumn("Видеопамять", num, 6.5f * em, ColGpuMem);
     ImGui::TableSetupColumn("Диск", num, 5.5f * em, ColDisk);
+    ImGui::TableSetupColumn("Сеть", num, 5.5f * em, ColNet);
     ImGui::TableSetupColumn("Потоки", num | ImGuiTableColumnFlags_DefaultHide, 4.5f * em, ColThreads);
     ImGui::TableSetupColumn("Дескрипторы", num | ImGuiTableColumnFlags_DefaultHide, 6.5f * em, ColHandles);
     ImGui::TableSetupColumn("Родитель", ImGuiTableColumnFlags_WidthFixed, 12.0f * em, ColParent);
@@ -1457,6 +1542,8 @@ void Ui::DrawGroupRow(const AppGroup& g) {
     ImGui::TableSetColumnIndex(ColDisk);
     HeatBg(g.ioBps / (50.0 * 1024 * 1024));
     TextRight(FormatRate(g.ioBps).c_str());
+    ImGui::TableSetColumnIndex(ColNet);
+    NetCell(g.netRecvBps, g.netSendBps, g.netRecvTotal, g.netSendTotal, s.netPerProcess);
     ImGui::TableSetColumnIndex(ColThreads);
     TextRightF("%.0f", (double)g.threads);
     ImGui::TableSetColumnIndex(ColHandles);
@@ -1540,6 +1627,8 @@ void Ui::DrawProcRow(const ProcInfo& p, RowKind kind, int depth, bool hasKids, b
     ImGui::TableSetColumnIndex(ColDisk);
     HeatBg(p.ioBps / (50.0 * 1024 * 1024));
     TextRight(FormatRate(p.ioBps).c_str());
+    ImGui::TableSetColumnIndex(ColNet);
+    NetCell(p.netRecvBps, p.netSendBps, p.netRecvTotal, p.netSendTotal, s.netPerProcess);
     ImGui::TableSetColumnIndex(ColThreads);
     TextRightF("%.0f", (double)p.threads);
     ImGui::TableSetColumnIndex(ColHandles);
@@ -1591,6 +1680,11 @@ void Ui::DrawPopups() {
             }
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Глушит только «ресурсоёмкое» и «долгую нагрузку».\nПризнаки майнера, пула, маскировки и клиппера проверяются всегда.");
+        }
+        if (ImGui::MenuItem("Отслеживать пакеты (как Wireshark)…")) {
+            std::vector<uint32_t> pids;
+            for (auto& p : t.pids) pids.push_back(p.first);
+            StartCapture(t.isGroup ? t.key : std::string(), t.name, pids);
         }
         if (ImGui::MenuItem("Закрыть окна", nullptr, false, t.hasWindow)) CloseWindows(t);
         char label[96];

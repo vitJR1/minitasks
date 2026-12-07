@@ -23,6 +23,12 @@
 // Both are merged by pid + create time. Finished launches go to a daily log.
 class LaunchTracker {
 public:
+    struct NetBytes {
+        uint64_t recv = 0, send = 0;
+    };
+    // Network bytes per PID since the previous call (ETW TcpIp/UdpIp; empty without ETW).
+    void TakeNetBytes(std::unordered_map<uint32_t, NetBytes>& out);
+
     LaunchTracker();
     ~LaunchTracker();
     LaunchTracker(const LaunchTracker&) = delete;
@@ -55,6 +61,7 @@ private:
     void QueueLog(uint64_t id);
     // ETW callbacks (ETW thread)
     void OnEtwStart(uint32_t pid, uint32_t ppid, uint64_t ts, bool rundown, std::string image, std::string cmd);
+    void OnNet(uint32_t pid, uint32_t bytes, bool send);
     void OnEtwStop(uint32_t pid, uint32_t ppid, uint64_t ts, uint32_t exitCode, std::string image, std::string cmd);
 
     mutable std::mutex mutex_;
@@ -74,4 +81,6 @@ private:
     std::atomic<bool> etwActive_{false};
     std::string etwError_;
     std::unique_ptr<Etw> etw_;
+    std::mutex netMutex_;
+    std::unordered_map<uint32_t, NetBytes> net_;
 };

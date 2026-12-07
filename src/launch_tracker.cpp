@@ -21,7 +21,13 @@ constexpr int kKeepDays = 30;
 
 // Classic kernel "Process" event class (Process_TypeGroup1): opcodes 1 start, 2 end, 3 rundown.
 const GUID kProcessEventGuid = {0x3d6fa8d0, 0xfe05, 0x11d0, {0x9d, 0xda, 0x00, 0xc0, 0x4f, 0xd7, 0xba, 0x7c}};
+#ifdef NDEBUG
 constexpr wchar_t kSessionName[] = L"minitasks-process-trace";
+#else
+constexpr wchar_t kSessionName[] = L"minitasks-process-trace-debug";  // tests must not take over the real session
+#endif
+const GUID kTcpIpGuid = {0x9a280ac0, 0xc8e0, 0x11d1, {0x84, 0xe2, 0x00, 0xc0, 0x4f, 0xb9, 0x98, 0xa2}};
+const GUID kUdpIpGuid = {0xbf3a50c5, 0xa9c9, 0x4988, {0xa0, 0x05, 0x2d, 0xf0, 0xb7, 0xc8, 0x0f, 0x80}};
 
 uint64_t AbsDiff(uint64_t a, uint64_t b) { return a > b ? a - b : b - a; }
 uint64_t FtToU64(const FILETIME& f) { return ((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime; }
@@ -135,7 +141,7 @@ struct LaunchTracker::Etw {
         p->Wnode.Flags = WNODE_FLAG_TRACED_GUID;
         p->Wnode.ClientContext = 2;  // timestamps as system time (FILETIME)
         p->LogFileMode = EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_SYSTEM_LOGGER_MODE;
-        p->EnableFlags = EVENT_TRACE_FLAG_PROCESS;
+        p->EnableFlags = EVENT_TRACE_FLAG_PROCESS | EVENT_TRACE_FLAG_NETWORK_TCPIP;
         p->FlushTimer = 1;  // deliver buffered events at least every second
         p->BufferSize = 64; // KB
         p->LoggerNameOffset = sizeof(EVENT_TRACE_PROPERTIES);
@@ -179,6 +185,21 @@ struct LaunchTracker::Etw {
     }
 
     static void WINAPI OnEvent(PEVENT_RECORD r) {
+        // Network: classic TcpIp / UdpIp events. Opcodes 10/26 = send, 11/27 = receive
+        // (IPv4/IPv6). The payload starts with PID and size (uint32 each), so it is
+        // read directly: TDH would be too slow for thousands of events per second.
+        const bool tcp = IsEqualGUID(r->EventHeader.ProviderId, kTcpIpGuid);
+        if (tcp || IsEqualGUID(r->EventHeader.ProviderId, kUdpIpGuid)) {
+            const UCHAR op = r->EventHeader.EventDescriptor.Opcode;
+            const bool send = op == 10 || op == 26, recv = op == 11 || op == 27;
+            if ((send || recv) && r->UserDataLength >= 8 && r->UserData) {
+                uint32_t pid = 0, size = 0;
+                memcpy(&pid, r->UserData, 4);
+                memcpy(&size, static_cast<const BYTE*>(r->UserData) + 4, 4);
+                static_cast<LaunchTracker*>(r->UserContext)->OnNet(pid, size, send);
+            }
+            return;
+        }
         if (!IsEqualGUID(r->EventHeader.ProviderId, kProcessEventGuid)) return;
         const UCHAR op = r->EventHeader.EventDescriptor.Opcode;
         if (op != 1 && op != 2 && op != 3) return;
@@ -239,6 +260,18 @@ void LaunchTracker::Copy(std::vector<LaunchRecord>& out, uint64_t& version) cons
     out.clear();
     out.reserve(order_.size());
     for (uint64_t id : order_) out.push_back(records_.at(id));
+}
+
+void LaunchTracker::OnNet(uint32_t pid, uint32_t bytes, bool send) {
+    std::lock_guard lock(netMutex_);
+    NetBytes& n = net_[pid];
+    (send ? n.send : n.recv) += bytes;
+}
+
+void LaunchTracker::TakeNetBytes(std::unordered_map<uint32_t, NetBytes>& out) {
+    std::lock_guard lock(netMutex_);
+    out.swap(net_);
+    net_.clear();
 }
 
 std::vector<LaunchRecord> LaunchTracker::TakeNewLaunches() {

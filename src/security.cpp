@@ -303,41 +303,16 @@ void SecurityMonitor::Raise(Snapshot& snap, const std::string& key, int severity
     }
 }
 
-void SecurityMonitor::SampleNetwork() {
+void SecurityMonitor::SampleNetwork(const Snapshot& snap) {
     conns_.clear();
-    auto add = [&](DWORD pid, const std::string& ip, uint16_t port) {
-        if (!PrivateOrLocal(ip)) conns_[pid].push_back({ip, port});
-    };
-    ULONG size = 0;
-    GetExtendedTcpTable(nullptr, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_CONNECTIONS, 0);
-    std::vector<BYTE> buf(size + 4096);
-    size = (ULONG)buf.size();
-    if (GetExtendedTcpTable(buf.data(), &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_CONNECTIONS, 0) == NO_ERROR) {
-        auto* t = reinterpret_cast<MIB_TCPTABLE_OWNER_PID*>(buf.data());
-        for (DWORD i = 0; i < t->dwNumEntries; ++i) {
-            const auto& r = t->table[i];
-            if (r.dwState != MIB_TCP_STATE_ESTAB && r.dwState != MIB_TCP_STATE_SYN_SENT) continue;
-            char ip[64];
-            in_addr a;
-            a.S_un.S_addr = r.dwRemoteAddr;
-            inet_ntop(AF_INET, &a, ip, sizeof(ip));
-            add(r.dwOwningPid, ip, ntohs((u_short)r.dwRemotePort));
-        }
-    }
-    size = 0;
-    GetExtendedTcpTable(nullptr, &size, FALSE, AF_INET6, TCP_TABLE_OWNER_PID_CONNECTIONS, 0);
-    buf.assign(size + 4096, 0);
-    size = (ULONG)buf.size();
-    if (GetExtendedTcpTable(buf.data(), &size, FALSE, AF_INET6, TCP_TABLE_OWNER_PID_CONNECTIONS, 0) == NO_ERROR) {
-        auto* t = reinterpret_cast<MIB_TCP6TABLE_OWNER_PID*>(buf.data());
-        for (DWORD i = 0; i < t->dwNumEntries; ++i) {
-            const auto& r = t->table[i];
-            if (r.dwState != MIB_TCP_STATE_ESTAB && r.dwState != MIB_TCP_STATE_SYN_SENT) continue;
-            char ip[64];
-            inet_ntop(AF_INET6, r.ucRemoteAddr, ip, sizeof(ip));
-            add(r.dwOwningPid, ip, ntohs((u_short)r.dwRemotePort));
-        }
-    }
+    if (!snap.conns) return;
+    for (const NetConn& c : *snap.conns)
+        if ((c.state == MIB_TCP_STATE_ESTAB || c.state == MIB_TCP_STATE_SYN_SENT) && !PrivateOrLocal(c.remote))
+            conns_[c.pid].push_back({c.remote, c.remotePort});
+}
+
+bool IsMiningPoolPort(uint16_t port) {
+    return std::find(std::begin(kPoolPorts), std::end(kPoolPorts), port) != std::end(kPoolPorts);
 }
 
 void SecurityMonitor::Update(Snapshot& snap, LaunchTracker& tracker, double now, double dt) {
@@ -346,10 +321,7 @@ void SecurityMonitor::Update(Snapshot& snap, LaunchTracker& tracker, double now,
     const std::wstring win = WindowsDirLower();
     char buf[512];
 
-    if (now - lastNet_ >= 2.0) {
-        SampleNetwork();
-        lastNet_ = now;
-    }
+    SampleNetwork(snap);
 
     // --- Per process -----------------------------------------------------------
     for (ProcInfo& p : snap.procs) {

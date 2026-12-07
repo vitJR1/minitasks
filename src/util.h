@@ -10,7 +10,7 @@ std::string LowerUtf8(std::string_view s);
 
 // "512.3 МБ" / "1.25 ГБ"
 std::string FormatBytes(uint64_t bytes);
-// "3.4 МБ/с", "0 МБ/с"
+// "3.4 МБ/с", "120 КБ/с", "0 КБ/с"
 std::string FormatRate(double bytesPerSec);
 // "HH:MM:SS" in local time
 std::string FormatClock(int64_t unixTime);

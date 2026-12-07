@@ -8,6 +8,7 @@ namespace {
 
 float g_scale = 1.0f;
 ImFont* g_bold = nullptr;
+ImFont* g_mono = nullptr;
 std::vector<ImVec4> g_cardColors;  // stack: color of the card being drawn
 
 ImU32 U32(const ImVec4& c, float alphaMul = 1.0f) { return ImGui::GetColorU32(ImVec4(c.x, c.y, c.z, c.w * alphaMul)); }
@@ -17,6 +18,8 @@ ImU32 U32(const ImVec4& c, float alphaMul = 1.0f) { return ImGui::GetColorU32(Im
 float Scale() { return g_scale; }
 void SetBoldFont(ImFont* f) { g_bold = f; }
 ImFont* Bold() { return g_bold; }
+void SetMonoFont(ImFont* f) { g_mono = f; }
+ImFont* Mono() { return g_mono; }
 
 void Apply(float scale) {
     g_scale = scale;
@@ -156,9 +159,9 @@ bool NavItem(const char* icon, const char* label, const char* badge, bool select
     return pressed;
 }
 
-bool PillButton(const char* label, bool accent) {
+bool PillButton(const char* label, bool accent, bool compact) {
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 100.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14 * g_scale, 6 * g_scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, compact ? ImVec2(10 * g_scale, 0) : ImVec2(14 * g_scale, 6 * g_scale));
     if (accent) {
         ImGui::PushStyleColor(ImGuiCol_Button, kAccent);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.30f, 0.64f, 0.97f, 1));

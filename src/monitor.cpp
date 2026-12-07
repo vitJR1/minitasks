@@ -13,6 +13,7 @@
 
 #include "analyzer.h"
 #include "gpu.h"
+#include "network.h"
 #include "launch_tracker.h"
 #include "security.h"
 #include "util.h"
@@ -158,6 +159,10 @@ struct Monitor::Impl {
     LaunchTracker tracker;
     GpuSampler gpu;
     SecurityMonitor security;
+    NetworkSampler net;
+    std::shared_ptr<const std::vector<NetConn>> conns;
+    double lastConns = -1e9;
+    std::unordered_map<uint64_t, std::pair<uint64_t, uint64_t>> netTotals;  // pid+create -> recv/send since start
     bool gpuOk = false;
     uint64_t seq = 0;
     double prevTime = 0;
@@ -363,6 +368,39 @@ std::shared_ptr<Snapshot> Monitor::Impl::Collect(const Settings& s) {
         }
     }
 
+    // Network: adapters (always), connections every 2 s, per-process bytes from ETW.
+    net.SampleAdapters(dt, snap->netRecvBps, snap->netSendBps);
+    snap->netRecvTotal = net.RecvTotal();
+    snap->netSendTotal = net.SendTotal();
+    if (now - lastConns >= 2.0) {
+        conns = net.SampleConnections();
+        lastConns = now;
+    }
+    snap->conns = conns;
+    snap->netPerProcess = tracker.EtwActive();
+    if (snap->netPerProcess) {
+        std::unordered_map<uint32_t, LaunchTracker::NetBytes> bytes;
+        tracker.TakeNetBytes(bytes);
+        std::unordered_map<uint64_t, std::pair<uint64_t, uint64_t>> totals;
+        totals.reserve(snap->procs.size());
+        for (ProcInfo& pi : snap->procs) {
+            const uint64_t key = pi.createTime * 31 + pi.pid;
+            auto& t = totals[key];
+            if (auto old = netTotals.find(key); old != netTotals.end()) t = old->second;
+            if (auto b = bytes.find(pi.pid); b != bytes.end()) {
+                if (dt > 0) {
+                    pi.netRecvBps = b->second.recv / dt;
+                    pi.netSendBps = b->second.send / dt;
+                }
+                t.first += b->second.recv;
+                t.second += b->second.send;
+            }
+            pi.netRecvTotal = t.first;
+            pi.netSendTotal = t.second;
+        }
+        netTotals.swap(totals);
+    }
+
     // Group processes by executable.
     std::unordered_map<std::string, int> groupIndex;
     for (int i = 0; i < (int)snap->procs.size(); ++i) {
@@ -398,6 +436,10 @@ std::shared_ptr<Snapshot> Monitor::Impl::Collect(const Settings& s) {
         g.ioBps += pi.ioBps;
         g.gpu = std::min(100.0f, g.gpu + pi.gpu);
         g.gpuMem += pi.gpuMem;
+        g.netRecvBps += pi.netRecvBps;
+        g.netSendBps += pi.netSendBps;
+        g.netRecvTotal += pi.netRecvTotal;
+        g.netSendTotal += pi.netSendTotal;
         g.threads += pi.threads;
         g.handles += pi.handles;
     }

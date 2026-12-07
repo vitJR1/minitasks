@@ -30,6 +30,10 @@ struct ProcInfo {
     float gpu = 0;            // % of the GPU (busiest engine type)
     uint64_t gpuMem = 0;      // dedicated video memory
     std::string gpuEngine;    // "3D", "VideoDecode", ...
+    double netRecvBps = 0;    // network, bytes/sec (needs ETW: elevated)
+    double netSendBps = 0;
+    uint64_t netRecvTotal = 0;  // since minitasks started
+    uint64_t netSendTotal = 0;
     uint32_t threads = 0;
     uint32_t handles = 0;
     uint32_t session = 0;
@@ -57,6 +61,8 @@ struct AppGroup {
     double ioBps = 0;
     float gpu = 0;
     uint64_t gpuMem = 0;
+    double netRecvBps = 0, netSendBps = 0;
+    uint64_t netRecvTotal = 0, netSendTotal = 0;
     uint32_t threads = 0;
     uint32_t handles = 0;
     // Filled by Analyzer
@@ -102,6 +108,15 @@ struct ClipActor {
     int64_t lastWrite = 0, lastRead = 0;
 };
 
+// One TCP connection with its owning process.
+struct NetConn {
+    uint32_t pid = 0;
+    bool v6 = false;
+    std::string remote, local;  // addresses
+    uint16_t remotePort = 0, localPort = 0;
+    uint32_t state = 0;         // MIB_TCP_STATE_*
+};
+
 struct HeavyEvent {
     uint64_t id = 0;
     int64_t time = 0;  // unix time
@@ -123,6 +138,11 @@ struct Snapshot {
     uint64_t gpuMemUsed = 0;
     uint64_t gpuMemTotal = 0;
     std::string gpuName;
+    // Network
+    double netRecvBps = 0, netSendBps = 0;                  // whole machine (adapters)
+    uint64_t netRecvTotal = 0, netSendTotal = 0;            // whole machine since minitasks started
+    bool netPerProcess = false;                             // per-process rates available (ETW)
+    std::shared_ptr<const std::vector<NetConn>> conns;      // TCP connections, refreshed every 2 s
     std::vector<ProcInfo> procs;
     std::vector<AppGroup> groups;
     std::vector<HeavyEvent> events;     // recent history, oldest first
