@@ -6,6 +6,7 @@
 #include <winternl.h>
 
 #include <algorithm>
+#include <cstddef>
 
 #include "util.h"
 
@@ -196,7 +197,8 @@ struct LaunchTracker::Etw {
                 uint32_t pid = 0, size = 0;
                 memcpy(&pid, r->UserData, 4);
                 memcpy(&size, static_cast<const BYTE*>(r->UserData) + 4, 4);
-                static_cast<LaunchTracker*>(r->UserContext)->OnNet(pid, size, send);
+                static_cast<LaunchTracker*>(r->UserContext)->OnNet(pid, size, send, tcp, op >= 26,
+                                                                   static_cast<const uint8_t*>(r->UserData), r->UserDataLength);
             }
             return;
         }
@@ -262,10 +264,45 @@ void LaunchTracker::Copy(std::vector<LaunchRecord>& out, uint64_t& version) cons
     for (uint64_t id : order_) out.push_back(records_.at(id));
 }
 
-void LaunchTracker::OnNet(uint32_t pid, uint32_t bytes, bool send) {
+void LaunchTracker::OnNet(uint32_t pid, uint32_t bytes, bool send, bool tcp, bool v6, const uint8_t* data, size_t len) {
     std::lock_guard lock(netMutex_);
     NetBytes& n = net_[pid];
     (send ? n.send : n.recv) += bytes;
+    if (flowPids_.empty() || !flowPids_.count(pid)) return;
+    // Payload after PID and size: daddr, saddr, dport, sport. "d" is the remote
+    // side for both directions (the kernel reports from the connection's view).
+    const size_t alen = v6 ? 16 : 4;
+    if (len < 8 + alen * 2 + 4) return;
+    NetFlow f;
+    memset(&f, 0, sizeof(f));  // the raw bytes are the map key
+    f.pid = pid;
+    f.proto = tcp ? 6 : 17;
+    f.v6 = v6;
+    memcpy(f.addr, data + 8, alen);
+    f.port = (uint16_t)((data[8 + alen * 2] << 8) | data[8 + alen * 2 + 1]);
+    std::string key(reinterpret_cast<const char*>(&f), offsetof(NetFlow, recv));
+    NetFlow& acc = flows_.try_emplace(std::move(key), f).first->second;
+    (send ? acc.send : acc.recv) += bytes;
+}
+
+void LaunchTracker::SetFlowPids(std::unordered_set<uint32_t> pids) {
+    std::lock_guard lock(netMutex_);
+    flowPids_.swap(pids);
+}
+
+void LaunchTracker::TakeFlows(std::vector<NetFlow>& out) {
+    std::lock_guard lock(netMutex_);
+    out.clear();
+    out.reserve(flows_.size());
+    for (auto& [k, f] : flows_) out.push_back(f);
+    flows_.clear();
+}
+
+std::string LaunchTracker::ImagePath(uint32_t pid) {
+    std::lock_guard lock(mutex_);
+    const LaunchRecord* r = Find(pid, 0, true);
+    if (!r) r = Find(pid, 0, false);
+    return r ? r->path : std::string();
 }
 
 void LaunchTracker::TakeNetBytes(std::unordered_map<uint32_t, NetBytes>& out) {

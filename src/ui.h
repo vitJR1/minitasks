@@ -2,6 +2,7 @@
 #include <windows.h>
 
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -79,7 +80,7 @@ private:
     void DrawSidebar();
     void DrawTitleBar();
     void DrawMetrics();
-    void MetricCard(const char* id, const char* icon, const char* label, const std::string& value, const std::string& sub,
+    bool MetricCard(const char* id, const char* icon, const char* label, const std::string& value, const std::string& sub,
                     const std::deque<float>& hist, float maxValue, const struct ImVec4& color, float width, float height);
     void DrawContentHeader(const char* title, const std::string& subtitle);
     void DrawHeavy();
@@ -114,6 +115,21 @@ private:
     // "Security" page (ui_security.cpp)
     void DrawSecurityPage();
     void DrawNetworkPage();  // ui_network.cpp
+    // "Tracking" page (ui_watch.cpp)
+    void DrawWatchPage();
+    // Details windows behind the metric cards (ui_details.cpp).
+    enum Details { DetNone = 0, DetCpu, DetMem, DetGpu, DetDisk, DetNet };
+    void DrawDetails();
+    void DetailsCpu();
+    void DetailsMem();
+    void DetailsGpu();
+    void DetailsDisk();
+    void DetailsNet();
+    // Top processes by `value` (already filtered), bars relative to the largest; click = go to process.
+    void DetailsProcList(std::vector<std::pair<const ProcInfo*, double>> rows, const struct ImVec4& color,
+                         std::string (*valueText)(double), const std::function<std::string(const ProcInfo&)>& extra);
+    bool IsWatched(const std::string& key) const;
+    void ToggleWatch(const std::string& key, const std::string& name);
     // Packet capture (ui_capture.cpp); empty groupKey = just these PIDs.
     void StartCapture(const std::string& groupKey, const std::string& name, const std::vector<uint32_t>& pids);
     void StopCapture();
@@ -178,7 +194,7 @@ private:
     bool settingsFresh_ = false;  // autostart state re-read when the page opens
 
     std::unordered_set<uint64_t> collapsed_;  // tree nodes the user collapsed (TreeKey)
-    enum class Page { Apps, Background, All, Autoruns, History, Network, Security, Settings };
+    enum class Page { Apps, Background, All, Autoruns, History, Network, Watch, Security, Settings };
     Page page_ = Page::Apps;
     Page lastPage_ = Page::Apps;
     bool selectAllTab_ = false;               // switch to "All processes" on the next frame
@@ -194,6 +210,16 @@ private:
     bool captureView_ = false;
     int capSel_ = -1;
     bool capFollow_ = true;
+    int openDetails_ = 0;        // Details to open on the next frame
+    int details_ = 0;            // Details shown
+    std::unordered_map<std::string, std::deque<float>> hDetail_;  // per disk / adapter / GPU engine, last 90 s
+    bool cardHovered_ = false;  // last MetricCard is under the mouse
+    std::vector<std::deque<float>> hCores_;  // per logical processor, last 90 s
+    std::string watchSel_;        // tracked app shown on the "Отслеживание" page
+    int watchTab_ = 0;            // 0 DNS, 1 addresses, 2 launched, 3 security
+    int watchRange_ = 0;          // chart: 0 = last 10 min, 1 = 24 h
+    int watchMetric_ = 0;         // chart: cpu, memory, gpu, disk, network
+    char watchAddFilter_[64] = {};
     std::unordered_map<std::string, uih::CalmSortState> calm_;  // per table: calm sorting state
     std::string testTopRows_;  // Debug: top rows of the background table over time (--test-sortlog)
     std::string testCapture_;  // Debug test hook: "--test-capture=<exe name>"

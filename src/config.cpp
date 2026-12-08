@@ -33,6 +33,8 @@ void Config::Load() {
     if (!f) return;
     pins.clear();
     settings.ignored.clear();
+    settings.watched.clear();
+    settings.watchTree.clear();
     std::string line;
     while (std::getline(f, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -51,6 +53,8 @@ void Config::Load() {
         else if (k == "notifications") settings.notifications = (v == "1");
         else if (k == "ignore_games") settings.ignoreGames = (v == "1");
         else if (k == "ignore" && !v.empty()) settings.ignored.push_back(v);
+        else if (k == "watch" && !v.empty()) settings.watched.push_back(v);
+        else if (k == "watch_tree" && !v.empty()) settings.watchTree.push_back(v);
         else if (k == "close_hint_shown") closeHintShown = (v == "1");
         else if (k == "tree_view") treeView = (v == "1");
         else if (k == "pin" && !v.empty()) pins.push_back(v);
@@ -78,6 +82,8 @@ bool Config::Save() const {
         f << "ignore_games=" << (settings.ignoreGames ? 1 : 0) << "\n";
         for (const auto& p : pins) f << "pin=" << p << "\n";
         for (const auto& p : settings.ignored) f << "ignore=" << p << "\n";
+        for (const auto& p : settings.watched) f << "watch=" << p << "\n";
+        for (const auto& p : settings.watchTree) f << "watch_tree=" << p << "\n";
         if (!f) return false;
     }
     return MoveFileExW(tmp.c_str(), ConfigPath().c_str(), MOVEFILE_REPLACE_EXISTING) != 0;

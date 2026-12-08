@@ -24,6 +24,7 @@ inline const ImVec4 kTeal(0.30f, 0.80f, 0.86f, 1.0f);
 inline const ImVec4 kPink(0.95f, 0.47f, 0.72f, 1.0f);
 
 inline constexpr const char* kIconNetwork = "\xEE\x9D\xB4";  // U+E774 globe
+inline constexpr const char* kIconWatch = "\xEE\xA2\x90";    // U+E890 eye
 // Icons (Segoe Fluent Icons / Segoe MDL2 Assets, merged into the main font)
 inline constexpr const char* kIconApps = "";
 inline constexpr const char* kIconBackground = "";
@@ -66,6 +67,12 @@ void Sparkline(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::deque<float>& v, s
 void HeadersRow();
 // Title text in the bold font, `size` relative to the base font.
 void Title(const char* text, float size = 1.25f);
+// Compact radio button / checkbox sized to the text line, framed and accent when on.
+bool Radio(const char* label, bool active);
+bool Check(const char* label, bool* v);
+// Search field: magnifier stays visible, shortcut hint on the right when empty,
+// a clear button when not. Returns true when the text changed.
+bool SearchBox(const char* id, char* buf, size_t size, float width, const char* hint, const char* shortcut, bool focus);
 
 // --- Settings (Telegram-like list) ---------------------------------------
 inline const ImVec4 kInset(0.067f, 0.106f, 0.153f, 1.0f);  // sunken block inside a card

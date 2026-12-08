@@ -13,6 +13,8 @@ struct Settings {
     bool notifications = true;    // tray notifications when an app becomes heavy
     bool ignoreGames = true;      // no load warnings for games (security checks still apply)
     std::vector<std::string> ignored;  // group keys (lowercase exe path) with load warnings muted
+    std::vector<std::string> watched;     // group keys tracked on the "Отслеживание" page
+    std::vector<std::string> watchTree;   // tracked keys that also count the processes they start
 
     void Clamp();
 };

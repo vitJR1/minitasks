@@ -80,7 +80,7 @@ void Ui::DrawNetworkPage() {
                             FormatFileTimeClock(mon_.Tracker().ObservedSince(), false).c_str());
         ImGui::PopFont();
     }
-    ImGui::Checkbox("Показывать завершённые соединения (TIME_WAIT)", &netShowClosed_);
+    theme::Check("Показывать завершённые соединения (TIME_WAIT)", &netShowClosed_);
 
     // --- Connections by PID
     std::unordered_map<uint32_t, std::vector<const NetConn*>> byPid;

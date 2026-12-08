@@ -135,6 +135,8 @@ void Ui::DrawSettingsPage() {
     if (theme::PillButton("Сбросить")) {
         Settings d;
         d.ignored = e.ignored;
+        d.watched = e.watched;
+        d.watchTree = e.watchTree;
         d.ignoreGames = e.ignoreGames;
         d.notifications = e.notifications;
         e = d;

@@ -315,7 +315,7 @@ bool IsMiningPoolPort(uint16_t port) {
     return std::find(std::begin(kPoolPorts), std::end(kPoolPorts), port) != std::end(kPoolPorts);
 }
 
-void SecurityMonitor::Update(Snapshot& snap, LaunchTracker& tracker, double now, double dt) {
+void SecurityMonitor::Update(Snapshot& snap, LaunchTracker& tracker, const std::vector<LaunchRecord>& launches, double now, double dt) {
     ++seq_;
     seen_.clear();
     const std::wstring win = WindowsDirLower();
@@ -416,7 +416,7 @@ void SecurityMonitor::Update(Snapshot& snap, LaunchTracker& tracker, double now,
     }
 
     // --- New launches (incl. ones that lived milliseconds, seen by ETW) -------
-    for (const LaunchRecord& r : tracker.TakeNewLaunches()) {
+    for (const LaunchRecord& r : launches) {
         const std::string key = std::to_string(r.pid) + ":" + std::to_string(r.createFt);
         const std::string nameLower = LowerUtf8(r.name);
         const std::string cmdLower = LowerUtf8(r.cmdLine);

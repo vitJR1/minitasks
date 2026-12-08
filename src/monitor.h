@@ -7,6 +7,7 @@
 #include "model.h"
 
 class LaunchTracker;
+class AppWatch;
 
 // Background sampler: one thread that snapshots all processes every
 // Settings::intervalMs, groups them into apps, runs the Analyzer and posts
@@ -23,6 +24,7 @@ public:
     void SetSettings(const Settings& s);
     std::shared_ptr<const Snapshot> Latest() const;
     LaunchTracker& Tracker();
+    AppWatch& Watch();
 
 private:
     struct Impl;

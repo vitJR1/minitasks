@@ -1,6 +1,9 @@
 #include "ui_theme.h"
 
 #include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <cstring>
 #include <vector>
 
 namespace theme {
@@ -328,6 +331,110 @@ void Title(const char* text, float size) {
     ImGui::PushFont(g_bold, ImGui::GetStyle().FontSizeBase * size);
     ImGui::TextUnformatted(text);
     ImGui::PopFont();
+}
+
+namespace {
+bool ChoiceItem(const char* label, bool on, bool round) {
+    const float s = g_scale;
+    const char* end = strstr(label, "##");
+    const ImVec2 ts = ImGui::CalcTextSize(label, end);
+    const float box = std::floor(ImGui::GetFontSize() * 1.05f), h = ImGui::GetFrameHeight();
+    const float w = box + (ts.x > 0 ? 8 * s + ts.x : 0);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool pressed = ImGui::InvisibleButton(label, ImVec2(w, h));
+    const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float cy = std::floor(p.y + h * 0.5f) + 0.5f;
+    const ImVec2 a(p.x, std::floor(cy - box * 0.5f)), b(p.x + box, a.y + box);
+    const ImVec2 c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+    const ImVec4 fill = on ? (held ? ImVec4(0.16f, 0.48f, 0.82f, 1) : hov ? ImVec4(0.30f, 0.64f, 0.97f, 1) : kAccent)
+                           : (hov ? ImVec4(0.12f, 0.17f, 0.23f, 1) : kInset);
+    const ImU32 border = on ? U32(fill) : IM_COL32(255, 255, 255, hov ? 90 : 55);
+    if (round) {
+        dl->AddCircleFilled(c, box * 0.5f, U32(fill), 24);
+        dl->AddCircle(c, box * 0.5f - 0.6f * s, border, 24, 1.3f * s);
+        if (on) dl->AddCircleFilled(c, box * 0.2f, IM_COL32(255, 255, 255, 255), 16);
+    } else {
+        const float r = 4 * s;
+        dl->AddRectFilled(a, b, U32(fill), r);
+        dl->AddRect(ImVec2(a.x + 0.5f, a.y + 0.5f), ImVec2(b.x - 0.5f, b.y - 0.5f), border, r, 0, 1.3f * s);
+        if (on) {
+            const ImVec2 pts[3] = {ImVec2(a.x + box * 0.24f, c.y + box * 0.02f), ImVec2(a.x + box * 0.43f, c.y + box * 0.2f),
+                                   ImVec2(a.x + box * 0.77f, c.y - box * 0.2f)};
+            dl->AddPolyline(pts, 3, IM_COL32(255, 255, 255, 255), 0, 1.9f * s);
+        }
+    }
+    if (ts.x > 0)
+        dl->AddText(ImVec2(b.x + 8 * s, std::floor(cy - ts.y * 0.5f)), U32(on || hov ? kText : ImVec4(kText.x, kText.y, kText.z, 0.85f)),
+                    label, end);
+    return pressed;
+}
+}  // namespace
+
+bool Radio(const char* label, bool active) { return ChoiceItem(label, active, true); }
+
+bool Check(const char* label, bool* v) {
+    const bool pressed = ChoiceItem(label, *v, false);
+    if (pressed) *v = !*v;
+    return pressed;
+}
+
+bool SearchBox(const char* id, char* buf, size_t size, float width, const char* hint, const char* shortcut, bool focus) {
+    const float s = g_scale;
+    ImGui::PushID(id);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float iconW = ImGui::CalcTextSize(kIconSearch).x;
+    const float padL = 14 * s + iconW + 9 * s;
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 100.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padL, 7 * s));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, kInset);
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.09f, 0.13f, 0.18f, 1));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, kInset);
+    ImGui::SetNextItemWidth(width);
+    if (focus) ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemAllowOverlap();
+    bool changed = ImGui::InputTextWithHint("##q", hint, buf, size);
+    const bool active = ImGui::IsItemActive(), hov = ImGui::IsItemHovered();
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar(2);
+    const ImVec2 q = ImGui::GetItemRectMax();
+    const float h = q.y - p.y, cy = p.y + h * 0.5f;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRect(ImVec2(p.x + 0.5f, p.y + 0.5f), ImVec2(q.x - 0.5f, q.y - 0.5f),
+                active ? U32(kAccent, 0.8f) : IM_COL32(255, 255, 255, hov ? 36 : 20), h * 0.5f, 0, (active ? 1.5f : 1.0f) * s);
+    dl->AddText(ImVec2(p.x + 14 * s, cy - ImGui::GetFontSize() * 0.5f), U32(active ? kAccent : kTextDim), kIconSearch);
+    if (buf[0]) {
+        // Clear button.
+        const float d = h - 10 * s;
+        const ImVec2 bp(q.x - 5 * s - d, p.y + 5 * s);
+        const ImVec2 back = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(bp);
+        if (ImGui::InvisibleButton("##clear", ImVec2(d, d))) {
+            buf[0] = 0;
+            changed = true;
+        }
+        const bool ch = ImGui::IsItemHovered();
+        const ImVec2 c(bp.x + d * 0.5f, bp.y + d * 0.5f);
+        if (ch) dl->AddCircleFilled(c, d * 0.5f, U32(kHover), 20);
+        const float r = d * 0.2f;
+        const ImU32 xc = U32(ch ? kText : kTextDim);
+        dl->AddLine(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), xc, 1.5f * s);
+        dl->AddLine(ImVec2(c.x - r, c.y + r), ImVec2(c.x + r, c.y - r), xc, 1.5f * s);
+        if (ch) ImGui::SetTooltip("Очистить (Esc)");
+        ImGui::SetCursorScreenPos(back);
+        if (active && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            buf[0] = 0;
+            changed = true;
+        }
+    } else if (shortcut && !active) {
+        const float fs = ImGui::GetFontSize() * 0.8f;
+        const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0, shortcut);
+        const ImVec2 b2(q.x - 8 * s, cy + ts.y * 0.5f + 3 * s), b1(b2.x - ts.x - 12 * s, cy - ts.y * 0.5f - 3 * s);
+        dl->AddRectFilled(b1, b2, U32(kHover), 6 * s);
+        dl->AddText(ImGui::GetFont(), fs, ImVec2(b1.x + 6 * s, b1.y + 3 * s), U32(kTextDim), shortcut);
+    }
+    ImGui::PopID();
+    return changed;
 }
 
 }  // namespace theme

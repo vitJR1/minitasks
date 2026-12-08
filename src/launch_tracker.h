@@ -8,6 +8,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "launch_log.h"
@@ -28,6 +29,20 @@ public:
     };
     // Network bytes per PID since the previous call (ETW TcpIp/UdpIp; empty without ETW).
     void TakeNetBytes(std::unordered_map<uint32_t, NetBytes>& out);
+
+    // Per remote address traffic, only for the PIDs given to SetFlowPids (tracked apps).
+    struct NetFlow {
+        uint32_t pid = 0;
+        uint8_t proto = 6;   // 6 TCP, 17 UDP
+        bool v6 = false;
+        uint8_t addr[16] = {};
+        uint16_t port = 0;   // remote port, host byte order
+        uint64_t recv = 0, send = 0;
+    };
+    void SetFlowPids(std::unordered_set<uint32_t> pids);
+    void TakeFlows(std::vector<NetFlow>& out);
+    // Image path of a running (or the latest) process with this PID ("" if unknown).
+    std::string ImagePath(uint32_t pid);
 
     LaunchTracker();
     ~LaunchTracker();
@@ -61,7 +76,7 @@ private:
     void QueueLog(uint64_t id);
     // ETW callbacks (ETW thread)
     void OnEtwStart(uint32_t pid, uint32_t ppid, uint64_t ts, bool rundown, std::string image, std::string cmd);
-    void OnNet(uint32_t pid, uint32_t bytes, bool send);
+    void OnNet(uint32_t pid, uint32_t bytes, bool send, bool tcp, bool v6, const uint8_t* data, size_t len);
     void OnEtwStop(uint32_t pid, uint32_t ppid, uint64_t ts, uint32_t exitCode, std::string image, std::string cmd);
 
     mutable std::mutex mutex_;
@@ -83,4 +98,6 @@ private:
     std::unique_ptr<Etw> etw_;
     std::mutex netMutex_;
     std::unordered_map<uint32_t, NetBytes> net_;
+    std::unordered_set<uint32_t> flowPids_;
+    std::unordered_map<std::string, NetFlow> flows_;  // key: pid, proto, addr, port as raw bytes
 };

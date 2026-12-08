@@ -5,6 +5,7 @@
 #ifndef NDEBUG
 #include <windows.h>
 
+#include <csignal>
 #include <cstdio>
 
 namespace {
@@ -15,6 +16,31 @@ LONG g_count = 0;
 void Put(const char* s) {
     DWORD n;
     WriteFile(g_file, s, (DWORD)strlen(s), &n, nullptr);
+}
+
+void WriteStack(const char* title) {
+    char line[512];
+    Put(title);
+    void* frames[62];
+    const USHORT n = RtlCaptureStackBackTrace(0, 62, frames, nullptr);
+    for (USHORT i = 0; i < n; ++i) {
+        HMODULE mod = nullptr;
+        char name[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               (LPCSTR)frames[i], &mod))
+            GetModuleFileNameA(mod, name, MAX_PATH);
+        const char* base = strrchr(name, '\\');
+        snprintf(line, sizeof(line), "  #%02u %s+0x%llx\r\n", i, base ? base + 1 : name,
+                 (unsigned long long)((char*)frames[i] - (char*)mod));
+        Put(line);
+    }
+    Put("\r\n");
+    FlushFileBuffers(g_file);
+}
+
+// abort(): failed assert, std::terminate (joinable std::thread, exception escaping a thread).
+void OnAbort(int) {
+    if (g_file != INVALID_HANDLE_VALUE) WriteStack("abort()\r\n");
 }
 
 LONG WINAPI OnException(EXCEPTION_POINTERS* ep) {
@@ -53,6 +79,7 @@ struct Install {
         strcat_s(path, "minitasks-crash.txt");
         g_file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         AddVectoredExceptionHandler(1, OnException);
+        signal(SIGABRT, OnAbort);
     }
 } g_install;
 

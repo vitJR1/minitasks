@@ -178,15 +178,15 @@ void Ui::DrawHistoryTab() {
         ImGui::EndCombo();
     }
     ImGui::SameLine();
-    if (ImGui::RadioButton("Дерево", histTree_)) histTree_ = true;
+    if (theme::Radio("Дерево", histTree_)) histTree_ = true;
     ImGui::SameLine();
-    if (ImGui::RadioButton("Хронология", !histTree_)) histTree_ = false;
+    if (theme::Radio("Хронология", !histTree_)) histTree_ = false;
     ImGui::SameLine(0, em);
-    ImGui::Checkbox("Только завершившиеся", &histOnlyEnded_);
+    theme::Check("Только завершившиеся", &histOnlyEnded_);
     ImGui::SameLine();
-    ImGui::Checkbox("Только короткие (< 10 с)", &histOnlyShort_);
+    theme::Check("Только короткие (< 10 с)", &histOnlyShort_);
     ImGui::SameLine();
-    ImGui::Checkbox("Работавшие до запуска", &histShowPre_);
+    theme::Check("Работавшие до запуска", &histShowPre_);
     ImGui::SameLine();
     if (ImGui::SmallButton("Папка журнала")) {
         CreateDirectoryW(LaunchLogDir().c_str(), nullptr);

@@ -12,10 +12,13 @@
 #include <vector>
 
 #include "analyzer.h"
+#include "app_watch.h"
+#include "cpu.h"
 #include "gpu.h"
 #include "network.h"
 #include "launch_tracker.h"
 #include "security.h"
+#include "sysinfo.h"
 #include "util.h"
 
 namespace {
@@ -75,6 +78,7 @@ struct ProcKeyHash {
 struct ProcCache {
     uint64_t cpuTime = 0;
     uint64_t ioBytes = 0;
+    uint64_t ioRead = 0, ioWrite = 0;
     uint64_t seenSeq = 0;
     std::string name, nameLower;
     std::wstring path;
@@ -158,7 +162,10 @@ struct Monitor::Impl {
     Analyzer analyzer;
     LaunchTracker tracker;
     GpuSampler gpu;
+    CpuSampler cpu;
+    SysInfoSampler sys;
     SecurityMonitor security;
+    AppWatch watch;
     NetworkSampler net;
     std::shared_ptr<const std::vector<NetConn>> conns;
     double lastConns = -1e9;
@@ -187,6 +194,8 @@ bool Monitor::Start(HWND notifyWnd, UINT msg, const Settings& s) {
     m.buffer.resize(512 * 1024);
     m.tracker.Start();
     m.gpuOk = m.gpu.Init();
+    m.cpu.Init();
+    m.sys.Init();
     m.security.Start();
     m.stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     m.thread = std::thread([&m] { m.Run(); });
@@ -200,11 +209,13 @@ void Monitor::Stop() {
     m.thread.join();
     CloseHandle(m.stopEvent);
     m.stopEvent = nullptr;
+    m.watch.Stop();
     m.tracker.Stop();
     m.security.Stop();
 }
 
 LaunchTracker& Monitor::Tracker() { return impl_->tracker; }
+AppWatch& Monitor::Watch() { return impl_->watch; }
 
 void Monitor::SetSettings(const Settings& s) {
     std::lock_guard lock(impl_->mutex);
@@ -271,6 +282,8 @@ std::shared_ptr<Snapshot> Monitor::Impl::Collect(const Settings& s) {
         prevSysIdle = idle;
         prevSysTotal = total;
     }
+    cpu.Sample(*snap);
+    sys.Sample(*snap, dt, now);
     MEMORYSTATUSEX ms{sizeof(ms)};
     if (GlobalMemoryStatusEx(&ms)) {
         snap->memTotal = ms.ullTotalPhys;
@@ -291,7 +304,8 @@ std::shared_ptr<Snapshot> Monitor::Impl::Collect(const Settings& s) {
             auto [it, isNew] = cache.try_emplace(key);
             ProcCache& c = it->second;
             const uint64_t cpuTime = (uint64_t)p->UserTime.QuadPart + (uint64_t)p->KernelTime.QuadPart;
-            const uint64_t ioBytes = (uint64_t)p->ReadTransferCount.QuadPart + (uint64_t)p->WriteTransferCount.QuadPart;
+            const uint64_t ioRead = (uint64_t)p->ReadTransferCount.QuadPart, ioWrite = (uint64_t)p->WriteTransferCount.QuadPart;
+            const uint64_t ioBytes = ioRead + ioWrite;
             if (isNew) {
                 std::wstring name(p->ImageName.Buffer ? p->ImageName.Buffer : L"", p->ImageName.Length / sizeof(wchar_t));
                 if (name.empty()) name = pid == 4 ? L"System" : L"pid " + std::to_wstring(pid);
@@ -310,6 +324,8 @@ std::shared_ptr<Snapshot> Monitor::Impl::Collect(const Settings& s) {
             if (!isNew && dt > 0) {
                 pi.cpu = (float)std::clamp((cpuTime - std::min(cpuTime, c.cpuTime)) * cpuScale, 0.0, 100.0);
                 pi.ioBps = (ioBytes - std::min(ioBytes, c.ioBytes)) / dt;
+                pi.ioReadBps = (ioRead - std::min(ioRead, c.ioRead)) / dt;
+                pi.ioWriteBps = (ioWrite - std::min(ioWrite, c.ioWrite)) / dt;
             }
             pi.privateWs = (uint64_t)p->WorkingSetPrivateSize.QuadPart;
             pi.workingSet = p->WorkingSetSize;
@@ -320,6 +336,8 @@ std::shared_ptr<Snapshot> Monitor::Impl::Collect(const Settings& s) {
             pi.hasWindow = windowPids.count(pid) != 0;
             c.cpuTime = cpuTime;
             c.ioBytes = ioBytes;
+            c.ioRead = ioRead;
+            c.ioWrite = ioWrite;
             c.seenSeq = seq;
             snap->procs.push_back(std::move(pi));
         }
@@ -358,6 +376,9 @@ std::shared_ptr<Snapshot> Monitor::Impl::Collect(const Settings& s) {
             snap->gpuMemUsed = gs.dedicatedUsed;
             snap->gpuMemTotal = gpu.DedicatedTotal();
             snap->gpuName = gpu.Name();
+            snap->gpuEngines = std::move(gs.engines);
+            snap->gpuSharedUsed = gs.sharedUsed;
+            snap->gpuSharedTotal = gpu.SharedTotal();
             for (ProcInfo& pi : snap->procs) {
                 auto it = gs.procs.find(pi.pid);
                 if (it == gs.procs.end()) continue;
@@ -372,6 +393,7 @@ std::shared_ptr<Snapshot> Monitor::Impl::Collect(const Settings& s) {
     net.SampleAdapters(dt, snap->netRecvBps, snap->netSendBps);
     snap->netRecvTotal = net.RecvTotal();
     snap->netSendTotal = net.SendTotal();
+    snap->adapters = net.Adapters();
     if (now - lastConns >= 2.0) {
         conns = net.SampleConnections();
         lastConns = now;
@@ -446,6 +468,8 @@ std::shared_ptr<Snapshot> Monitor::Impl::Collect(const Settings& s) {
 
     analyzer.Update(*snap, s, now, dt);
     tracker.OnSnapshot(*snap);
-    security.Update(*snap, tracker, now, dt);
+    const std::vector<LaunchRecord> launches = tracker.TakeNewLaunches();
+    security.Update(*snap, tracker, launches, now, dt);
+    watch.Update(*snap, tracker, launches, s, dt);
     return snap;
 }

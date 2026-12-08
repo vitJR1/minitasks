@@ -214,7 +214,7 @@ void Ui::DrawSecurityPage() {
     // --- Log
     Section("Журнал за 7 дней", "Находки и события нагрузки сохраняются на диск: видно, что происходило ночью или до перезагрузки.");
     static bool onlyImportant = true;
-    ImGui::Checkbox("Только важное (без событий нагрузки)", &onlyImportant);
+    theme::Check("Только важное (без событий нагрузки)", &onlyImportant);
     ImGui::SameLine();
     if (theme::PillButton("Папка журнала")) {
         CreateDirectoryW(LaunchLogDir().c_str(), nullptr);

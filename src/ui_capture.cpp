@@ -178,7 +178,7 @@ void Ui::DrawCaptureView() {
                         packets_.size(), in, out, capture_ ? (unsigned long long)capture_->Seen() : 0ull);
     ImGui::PopFont();
     ImGui::SameLine();
-    ImGui::Checkbox("Следить за новыми", &capFollow_);
+    theme::Check("Следить за новыми", &capFollow_);
     if (!capture_ && !elevated) {
         if (theme::PillButton("Перезапустить от администратора", true)) {
             std::string err;

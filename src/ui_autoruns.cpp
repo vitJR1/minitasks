@@ -169,11 +169,11 @@ void Ui::DrawAutorunsTab() {
     if (ImGui::Button(scanning ? "Сканирование…" : "Обновить")) StartAutorunsScan();
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::RadioButton("По источникам", !autoByProcess_)) autoByProcess_ = false;
+    if (theme::Radio("По источникам", !autoByProcess_)) autoByProcess_ = false;
     ImGui::SameLine();
-    if (ImGui::RadioButton("По процессам (всё, что запущено)", autoByProcess_)) autoByProcess_ = true;
+    if (theme::Radio("По процессам (всё, что запущено)", autoByProcess_)) autoByProcess_ = true;
     ImGui::SameLine(0, em);
-    ImGui::Checkbox("Скрывать компоненты Microsoft/Windows", &autoHideMs_);
+    theme::Check("Скрывать компоненты Microsoft/Windows", &autoHideMs_);
     if (autoScan_) {
         ImGui::SameLine();
         ImGui::TextDisabled("   записей: %zu, сканирование %.0f мс", autoScan_->entries.size(), autoScan_->tookMs);
@@ -216,9 +216,10 @@ void Ui::DrawAutorunsBySource() {
 
     const ImGuiTableFlags flags = ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable | ImGuiTableFlags_Hideable |
                                   ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
-                                  ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit;
-    if (!ImGui::BeginTable("auto_src", 8, flags)) return;
-    ImGui::TableSetupScrollFreeze(0, 1);
+                                  ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit;
+    const float innerW = std::max(ImGui::GetContentRegionAvail().x, 106 * em);
+    if (!ImGui::BeginTable("auto_src", 8, flags, ImVec2(0, 0), innerW)) return;
+    ImGui::TableSetupScrollFreeze(1, 1);
     ImGui::TableSetupColumn("Имя", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoHide | ImGuiTableColumnFlags_DefaultSort,
                             26 * em, AName);
     ImGui::TableSetupColumn("Состояние", ImGuiTableColumnFlags_WidthFixed, 11 * em, AState);

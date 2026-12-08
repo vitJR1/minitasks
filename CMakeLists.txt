@@ -32,6 +32,11 @@ add_executable(minitasks WIN32
     src/ui_security.cpp
     src/ui_settings.cpp
     src/ui_network.cpp
+    src/ui_watch.cpp
+    src/app_watch.cpp
+    src/cpu.cpp
+    src/ui_details.cpp
+    src/sysinfo.cpp
     src/ui_capture.cpp
     src/ui_autoruns.cpp
     src/util.cpp

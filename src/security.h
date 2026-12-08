@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "clipboard_watch.h"
+#include "launch_log.h"
 #include "model.h"
 
 class LaunchTracker;
@@ -16,7 +17,7 @@ class SecurityMonitor {
 public:
     void Start();
     void Stop();
-    void Update(Snapshot& snap, LaunchTracker& tracker, double now, double dt);
+    void Update(Snapshot& snap, LaunchTracker& tracker, const std::vector<LaunchRecord>& launches, double now, double dt);
 
 private:
     struct ProcState {

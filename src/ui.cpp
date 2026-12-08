@@ -6,6 +6,8 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <cfloat>
+#include <cmath>
 #include <cstdio>
 
 #include "autostart.h"
@@ -318,6 +320,7 @@ void Ui::Open() {
         else if (wcscmp(tab, L"security") == 0) page_ = Page::Security;
         else if (wcscmp(tab, L"settings") == 0) page_ = Page::Settings;
         else if (wcscmp(tab, L"network") == 0) page_ = Page::Network;
+        else if (wcscmp(tab, L"watch") == 0) page_ = Page::Watch;
         else page_ = Page::All;
     }
     if (const wchar_t* t = wcsstr(GetCommandLineW(), L"--test-tab=")) {
@@ -325,11 +328,18 @@ void Ui::Open() {
         if (tab == L"history") page_ = Page::History;
         else if (tab == L"autoruns") page_ = Page::Autoruns;
         else if (tab == L"network") page_ = Page::Network;
+        else if (tab == L"watch") page_ = Page::Watch;
+        else if (tab == L"cpu") openDetails_ = DetCpu;
+        else if (tab == L"mem") openDetails_ = DetMem;
+        else if (tab == L"gpu") openDetails_ = DetGpu;
+        else if (tab == L"disk") openDetails_ = DetDisk;
+        else if (tab == L"net") openDetails_ = DetNet;
         else if (tab == L"security") page_ = Page::Security;
         else if (tab == L"settings") page_ = Page::Settings;
         else if (tab == L"all") page_ = Page::All;
         else if (tab == L"background") page_ = Page::Background;
     }
+    if (const wchar_t* t = wcsstr(GetCommandLineW(), L"--test-watch-tab=")) watchTab_ = _wtoi(t + 17);
     if (const wchar_t* t = wcsstr(GetCommandLineW(), L"--test-capture=")) {
         const std::wstring exe = std::wstring(t + 15).substr(0, std::wstring(t + 15).find(L' '));
         testCapture_ = LowerUtf8(ToUtf8(L"\\" + exe));
@@ -405,6 +415,29 @@ void Ui::OnSnapshot(std::shared_ptr<const Snapshot> s) {
     double disk = 0;
     for (const auto& p : snap_->procs) disk += p.ioBps;
     push(hCpu_, snap_->cpuTotal);
+    hCores_.resize(snap_->cores.size());
+    for (size_t i = 0; i < snap_->cores.size(); ++i) push(hCores_[i], snap_->cores[i].load);
+    for (const DiskInfo& d : snap_->disks) push(hDetail_["disk" + std::to_string(d.index)], d.active);
+    for (const NetAdapterInfo& a : snap_->adapters) push(hDetail_["net:" + a.name], (float)((a.recvBps + a.sendBps) / 1048576.0));
+    for (const auto& [name, v] : snap_->gpuEngines) push(hDetail_["eng:" + name], v);
+#ifndef NDEBUG
+    if (wcsstr(GetCommandLineW(), L"--test-cpudump")) {  // per-core samples for checks without a screen
+        wchar_t path[MAX_PATH];
+        GetTempPathW(MAX_PATH, path);
+        if (FILE* f = _wfopen((std::wstring(path) + L"minitasks-cpudump.txt").c_str(), L"a")) {
+            fprintf(f, "total %.1f kernel %.1f dpc %.1f mhz %.0f up %lld |", snap_->cpuTotal, snap_->cpuKernel, snap_->cpuDpc,
+                    snap_->cpuMhz, (long long)snap_->uptime);
+            for (const CpuCore& c : snap_->cores) fprintf(f, " %d/%d%s:%.0f%%@%.0f", c.core, c.thread, c.eff ? "P" : "", c.load, c.mhz);
+            if (snap_->cpuInfo)
+                fprintf(f, " | %s base %.0f cores %d logical %d sockets %d L1 %llu L2 %llu L3 %llu hybrid %d", snap_->cpuInfo->name.c_str(),
+                        snap_->cpuInfo->baseMhz, snap_->cpuInfo->cores, snap_->cpuInfo->logical, snap_->cpuInfo->sockets,
+                        (unsigned long long)snap_->cpuInfo->l1, (unsigned long long)snap_->cpuInfo->l2,
+                        (unsigned long long)snap_->cpuInfo->l3, snap_->cpuInfo->hybrid);
+            fprintf(f, "\n");
+            fclose(f);
+        }
+    }
+#endif
     push(hMem_, snap_->memTotal ? (float)(100.0 * snap_->memUsed / snap_->memTotal) : 0);
     push(hGpu_, snap_->gpuTotal);
     push(hVram_, snap_->gpuMemTotal ? (float)(100.0 * snap_->gpuMemUsed / snap_->gpuMemTotal) : 0);
@@ -966,6 +999,10 @@ void Ui::Draw() {
             DrawContentHeader("Сеть", "трафик и соединения по процессам");
             DrawNetworkPage();
             break;
+        case Page::Watch:
+            DrawContentHeader("Отслеживание", "сколько тратит приложение и куда обращается");
+            DrawWatchPage();
+            break;
         case Page::Settings:
             DrawContentHeader("Настройки", "изменения применяются сразу");
             DrawSettingsPage();
@@ -1099,6 +1136,11 @@ void Ui::DrawSidebar() {
     nav(theme::kIconHistory, "История запусков", "", Page::History);
     nav(theme::kIconNetwork, "Сеть", "", Page::Network);
     {
+        char bw[16] = "";
+        if (!cfg_.settings.watched.empty()) snprintf(bw, sizeof(bw), "%zu", cfg_.settings.watched.size());
+        nav(theme::kIconWatch, "Отслеживание", bw, Page::Watch);
+    }
+    {
         int high = 0, warn = 0;
         for (const Finding& f : s.findings) {
             if (f.severity >= 3) ++high;
@@ -1126,7 +1168,8 @@ void Ui::DrawSidebar() {
     if (theme::NavItem(theme::kIconClose, "Выход", "", false)) PostQuitMessage(0);
 }
 
-void Ui::MetricCard(const char* id, const char* icon, const char* label, const std::string& value, const std::string& sub,
+// Returns true when clicked (cards with a details view).
+bool Ui::MetricCard(const char* id, const char* icon, const char* label, const std::string& value, const std::string& sub,
                     const std::deque<float>& hist, float maxValue, const ImVec4& color, float width, float height) {
     const float sc = dpiScale_;
     theme::BeginCard(id, ImVec2(width, height));
@@ -1146,6 +1189,14 @@ void Ui::MetricCard(const char* id, const char* icon, const char* label, const s
     const float ch = ImGui::GetFontSize() * 1.7f;
     theme::Sparkline(ImGui::GetBackgroundDrawList(), ImVec2(a.x + 14 * sc, b.y - ch - 10 * sc), ImVec2(b.x - 14 * sc, b.y - 10 * sc),
                      hist, 90, maxValue, color);
+    cardHovered_ = ImGui::IsMouseHoveringRect(a, b) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
+    if (cardHovered_) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        ImGui::GetForegroundDrawList()->AddRect(a, b, ImGui::GetColorU32(ImVec4(color.x, color.y, color.z, 0.45f)),
+                                                ImGui::GetStyle().ChildRounding, 0, 1.5f * sc);
+        ImGui::SetTooltip("Щелчок — подробности");
+    }
+    return cardHovered_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
 }
 
 void Ui::DrawMetrics() {
@@ -1160,41 +1211,45 @@ void Ui::DrawMetrics() {
 
     snprintf(v, sizeof(v), "%.0f%%", s.cpuTotal);
     snprintf(sub, sizeof(sub), "%u логических ядер", s.cpuCount);
-    MetricCard("##m_cpu", theme::kIconCpu, "Процессор", v, sub, hCpu_, 100, theme::kAccent, w, h);
+    if (s.cpuMhz > 0) snprintf(sub, sizeof(sub), "%u потоков · %.2f ГГц", s.cpuCount, s.cpuMhz / 1000);
+    if (MetricCard("##m_cpu", theme::kIconCpu, "Процессор", v, sub, hCpu_, 100, theme::kAccent, w, h)) openDetails_ = DetCpu;
     ImGui::SameLine(0, gap);
 
     const double memFrac = s.memTotal ? (double)s.memUsed / s.memTotal : 0;
     snprintf(v, sizeof(v), "%.0f%%", memFrac * 100);
     snprintf(sub, sizeof(sub), "%s из %s", FormatBytes(s.memUsed).c_str(), FormatBytes(s.memTotal).c_str());
-    MetricCard("##m_ram", theme::kIconMemory, "Память", v, sub, hMem_, 100, theme::kPurple, w, h);
+    if (MetricCard("##m_ram", theme::kIconMemory, "Память", v, sub, hMem_, 100, theme::kPurple, w, h)) openDetails_ = DetMem;
     ImGui::SameLine(0, gap);
 
     if (s.gpuAvailable) snprintf(v, sizeof(v), "%.0f%%", s.gpuTotal);
     else snprintf(v, sizeof(v), "—");
-    MetricCard("##m_gpu", theme::kIconGpu, "Видеокарта", v,
+    if (MetricCard("##m_gpu", theme::kIconGpu, "Видеокарта", v,
                s.gpuAvailable ? (s.gpuName.empty() ? std::string("GPU") : s.gpuName) : "счётчики GPU недоступны", hGpu_, 100,
-               theme::kGreen, w, h);
+               theme::kGreen, w, h))
+        openDetails_ = DetGpu;
     ImGui::SameLine(0, gap);
 
     snprintf(v, sizeof(v), "%s", s.gpuAvailable ? FormatBytes(s.gpuMemUsed).c_str() : "—");
     snprintf(sub, sizeof(sub), "%s", s.gpuMemTotal ? ("из " + FormatBytes(s.gpuMemTotal)).c_str() : "выделенная");
-    MetricCard("##m_vram", theme::kIconGpu, "Видеопамять", v, sub, hVram_, 100, theme::kTeal, w, h);
+    if (MetricCard("##m_vram", theme::kIconGpu, "Видеопамять", v, sub, hVram_, 100, theme::kTeal, w, h)) openDetails_ = DetGpu;
     ImGui::SameLine(0, gap);
 
     double disk = 0;
     for (const auto& p : s.procs) disk += p.ioBps;
     float diskMax = 1;
     for (float x : hDisk_) diskMax = std::max(diskMax, x);
-    MetricCard("##m_disk", theme::kIconDisk, "Диск", FormatRate(disk), "чтение + запись", hDisk_, diskMax * 1.15f, theme::kYellow,
-               w, h);
+    if (MetricCard("##m_disk", theme::kIconDisk, "Диск", FormatRate(disk), "чтение + запись", hDisk_, diskMax * 1.15f, theme::kYellow,
+                   w, h))
+        openDetails_ = DetDisk;
     ImGui::SameLine(0, gap);
 
     float netMax = 0.1f;
     for (float x : hNet_) netMax = std::max(netMax, x);
     snprintf(sub, sizeof(sub), "Σ %s  (↓ %s  ↑ %s)", FormatBytes(s.netRecvTotal + s.netSendTotal).c_str(),
              FormatBytes(s.netRecvTotal).c_str(), FormatBytes(s.netSendTotal).c_str());
-    MetricCard("##m_net", theme::kIconNetwork, "Сеть", FormatRate(s.netRecvBps + s.netSendBps), sub, hNet_, netMax * 1.15f,
-               theme::kPink, w, h);
+    if (MetricCard("##m_net", theme::kIconNetwork, "Сеть", FormatRate(s.netRecvBps + s.netSendBps), sub, hNet_, netMax * 1.15f,
+               theme::kPink, w, h))
+        openDetails_ = DetNet;
     ImGui::Dummy(ImVec2(0, gap * 0.4f));
 }
 
@@ -1207,6 +1262,8 @@ void Ui::DrawContentHeader(const char* title, const std::string& subtitle) {
     ImGui::TextDisabled("%s", subtitle.c_str());
     ImGui::PopFont();
     ImGui::EndGroup();
+    const float headTop = ImGui::GetItemRectMin().y, headMid = (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f;
+    (void)headTop;
 
     // Search pill on the right, status message to its left.
     const float searchW = 21 * em;
@@ -1216,24 +1273,20 @@ void Ui::DrawContentHeader(const char* title, const std::string& subtitle) {
     if (!status_.empty() && NowSeconds() < statusUntil_) {
         const float tw = ImGui::CalcTextSize(status_.c_str()).x;
         ImGui::SetCursorPosX(std::max(x0, x0 + avail - searchW - tw - 16 * sc));
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 8 * sc);
+        ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, headMid - ImGui::GetTextLineHeight() * 0.5f));
         ImGui::TextColored(statusError_ ? kColErr : kColOk, "%s", status_.c_str());
         ImGui::SameLine();
     }
     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x0 + avail - searchW));
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4 * sc);
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) ImGui::SetKeyboardFocusHere();
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 100.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14 * sc, 7 * sc));
-    ImGui::SetNextItemWidth(searchW);
-    const std::string hint = std::string(theme::kIconSearch) + "   Поиск: имя, путь, PID   (Ctrl+F)";
-    if (ImGui::InputTextWithHint("##filter", hint.c_str(), filter_, sizeof(filter_))) {
+    const float boxH = ImGui::GetFontSize() + 14 * sc;
+    ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, std::floor(headMid - boxH * 0.5f)));
+    if (theme::SearchBox("##filter", filter_, sizeof(filter_), searchW, "Поиск: имя, путь, PID", "Ctrl+F",
+                         ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F))) {
         std::string f = filter_;
         f.erase(0, f.find_first_not_of(' '));
         f.erase(f.find_last_not_of(' ') + 1);
         filterLower_ = LowerUtf8(f);
     }
-    ImGui::PopStyleVar(2);
     ImGui::Dummy(ImVec2(0, 4 * sc));
 }
 
@@ -1264,15 +1317,28 @@ void Ui::DrawHeavy() {
     ImGui::TextColored(heavy.empty() ? theme::kGreen : theme::kYellow, "%s", theme::kIconWarning);
     ImGui::SameLine();
     theme::Title(heavy.empty() ? "Сейчас всё спокойно" : "Ресурсоёмкие приложения", 1.05f);
-    ImGui::SameLine();
+    const float titleMid = (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f;
+    ImGui::SameLine(0, 10 * sc);
     char line[200];
     if (heavy.empty())
         snprintf(line, sizeof(line), "пороги: ЦП ≥ %.0f%%, GPU ≥ %.0f%% дольше %d с, память ≥ %s", st.cpuThreshold,
                  st.gpuThreshold, st.cpuSustainSec, FormatBytes((uint64_t)st.ramThresholdMb << 20).c_str());
     else
         snprintf(line, sizeof(line), "%zu", heavy.size());
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("%s", line);
+    if (heavy.empty()) {
+        ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, titleMid - ImGui::GetTextLineHeight() * 0.5f));
+        ImGui::TextDisabled("%s", line);
+    } else {
+        // Count in a small pill centred on the title.
+        const float fs = ImGui::GetFontSize() * 0.85f;
+        const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0, line);
+        const float bh = ts.y + 4 * sc, bw = std::max(ts.x + 12 * sc, bh);
+        const ImVec2 b1(ImGui::GetCursorScreenPos().x, titleMid - bh * 0.5f);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(b1, ImVec2(b1.x + bw, b1.y + bh), ImGui::GetColorU32(ImVec4(theme::kYellow.x, theme::kYellow.y, theme::kYellow.z, 0.18f)), bh * 0.5f);
+        dl->AddText(ImGui::GetFont(), fs, ImVec2(b1.x + (bw - ts.x) * 0.5f, b1.y + 2 * sc), ImGui::GetColorU32(theme::kYellow), line);
+        ImGui::Dummy(ImVec2(bw, 1));
+    }
     if (!s.events.empty()) {
         char jl[64];
         if (fresh) snprintf(jl, sizeof(jl), "Журнал · новых: %d", fresh);
@@ -1280,15 +1346,19 @@ void Ui::DrawHeavy() {
         ImGui::SameLine();
         const float bw = ImGui::CalcTextSize(jl).x + 28 * sc;
         ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - bw));
+        ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, titleMid - ImGui::GetFrameHeight() * 0.5f));
         if (theme::PillButton(jl, fresh > 0)) journalOpen_ = !journalOpen_;
     }
 
     if (!heavy.empty()) {
-        const float rowH = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().CellPadding.y * 2;
-        const float h = rowH * (1.3f + (float)std::min<size_t>(heavy.size(), 5));
-        const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit;
+        // Up to five rows fit as is; more scroll inside a fixed height.
+        const bool scroll = heavy.size() > 5;
+        const float rowH = ImGui::GetTextLineHeight() + ImGui::GetStyle().CellPadding.y * 2;
+        const float h = scroll ? rowH * 6.2f : 0.0f;
+        const ImGuiTableFlags flags =
+            ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | (scroll ? ImGuiTableFlags_ScrollY : ImGuiTableFlags_None);
         if (ImGui::BeginTable("heavy_tbl", 7, flags, ImVec2(0, h))) {
-            ImGui::TableSetupScrollFreeze(0, 1);
+            if (scroll) ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("Приложение", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("Причина", ImGuiTableColumnFlags_WidthFixed, 11 * em);
             ImGui::TableSetupColumn("ЦП (сред.)", ImGuiTableColumnFlags_WidthFixed, 6 * em);
@@ -1332,10 +1402,12 @@ void Ui::DrawHeavy() {
 
     if (journalOpen_ && !s.events.empty()) {
         const float lineH = ImGui::GetTextLineHeightWithSpacing();
-        const float h = lineH * std::min<size_t>(s.events.size(), 5) + 6 * sc;
+        const float h = lineH * std::min<size_t>(s.events.size(), 5) + 8 * sc;
+        ImGui::Dummy(ImVec2(0, 2 * sc));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0.12f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4 * sc, 4 * sc));
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10 * sc);
-        if (ImGui::BeginChild("journal", ImVec2(0, h), ImGuiChildFlags_None)) {
+        if (ImGui::BeginChild("journal", ImVec2(0, h), ImGuiChildFlags_AlwaysUseWindowPadding)) {
             for (auto it = s.events.rbegin(); it != s.events.rend(); ++it) {
                 const bool isNew = it->id > openSeenEventId_;
                 ImGui::TextDisabled("  %s", FormatClock(it->time).c_str());
@@ -1347,7 +1419,7 @@ void Ui::DrawHeavy() {
             }
         }
         ImGui::EndChild();
-        ImGui::PopStyleVar();
+        ImGui::PopStyleVar(2);
         ImGui::PopStyleColor();
     }
     theme::EndCard();
@@ -1428,9 +1500,9 @@ void Ui::DrawProcessTable() {
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("Вид:");
     ImGui::SameLine();
-    if (ImGui::RadioButton("Список", !cfg_.treeView)) { cfg_.treeView = false; cfg_.Save(); }
+    if (theme::Radio("Список", !cfg_.treeView)) { cfg_.treeView = false; cfg_.Save(); }
     ImGui::SameLine();
-    if (ImGui::RadioButton("Дерево", cfg_.treeView)) { cfg_.treeView = true; cfg_.Save(); }
+    if (theme::Radio("Дерево", cfg_.treeView)) { cfg_.treeView = true; cfg_.Save(); }
     if (cfg_.treeView) {
         ImGui::SameLine();
         if (ImGui::SmallButton("Развернуть всё")) collapsed_.clear();
@@ -1442,11 +1514,14 @@ void Ui::DrawProcessTable() {
 
     const ImGuiTableFlags flags = ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable | ImGuiTableFlags_Hideable |
                                   ImGuiTableFlags_Sortable | ImGuiTableFlags_SortMulti | ImGuiTableFlags_RowBg |
-                                  ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit;
+                                  ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |
+                                  ImGuiTableFlags_SizingFixedFit;
     // Different IDs so list and tree keep their own column layout and sorting.
-    if (!ImGui::BeginTable(cfg_.treeView ? "tree_tbl" : "all_tbl", 14, flags)) return;
+    // Wider than the window: scroll sideways (name stays put) instead of crushing the last columns.
+    const float innerW = std::max(ImGui::GetContentRegionAvail().x, (cfg_.treeView ? 102.0f : 96.0f) * ImGui::GetFontSize());
+    if (!ImGui::BeginTable(cfg_.treeView ? "tree_tbl" : "all_tbl", 14, flags, ImVec2(0, 0), innerW)) return;
     const ImGuiTableColumnFlags num = ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_PreferSortDescending;
-    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupScrollFreeze(2, 1);
     ImGui::TableSetupColumn("Закреплено", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort |
                                               ImGuiTableColumnFlags_NoResize | ImGuiTableColumnFlags_NoHide |
                                               ImGuiTableColumnFlags_NoReorder | ImGuiTableColumnFlags_NoHeaderLabel,
@@ -1724,6 +1799,7 @@ void Ui::DrawProcRow(const ProcInfo& p, RowKind kind, int depth, bool hasKids, b
 }
 
 void Ui::DrawPopups() {
+    DrawDetails();
     if (openCtx_) {
         ImGui::OpenPopup("row_ctx");
         openCtx_ = false;
@@ -1751,6 +1827,21 @@ void Ui::DrawPopups() {
             }
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Глушит только «ресурсоёмкое» и «долгую нагрузку».\nПризнаки майнера, пула, маскировки и клиппера проверяются всегда.");
+        }
+        if (!t.key.empty() && t.isGroup) {
+            if (ImGui::MenuItem(IsWatched(t.key) ? "Перестать отслеживать" : "Отслеживать (расход, запросы)")) ToggleWatch(t.key, t.name);
+            else if (IsWatched(t.key) && ImGui::MenuItem("Открыть отслеживание")) {
+                watchSel_ = t.key;
+                page_ = Page::Watch;
+            }
+        } else if (!t.isGroup && snap_ && ImGui::MenuItem("Отслеживать приложение (расход, запросы)")) {
+            for (const auto& [pid, create] : t.pids)
+                if (const ProcInfo* p = FindProc(pid, create); p && p->group >= 0) {
+                    const AppGroup& g = snap_->groups[p->group];
+                    if (IsWatched(g.key)) watchSel_ = g.key, page_ = Page::Watch;
+                    else ToggleWatch(g.key, g.displayName);
+                    break;
+                }
         }
         if (ImGui::MenuItem("Отслеживать пакеты…")) {
             std::vector<uint32_t> pids;
