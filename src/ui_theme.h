@@ -1,5 +1,5 @@
 #pragma once
-// Look of the app: Telegram-like dark palette + neumorphic cards (soft dark
+// Look of the app: dark blue palette + neumorphic cards (soft dark
 // shadow bottom-right, faint light rim top-left), drawn with ImDrawList.
 #include <deque>
 
@@ -7,7 +7,7 @@
 
 namespace theme {
 
-// Palette (Telegram dark)
+// Palette
 inline const ImVec4 kBg(0.055f, 0.086f, 0.129f, 1.0f);       // #0E1621 window background
 inline const ImVec4 kPanel(0.090f, 0.129f, 0.169f, 1.0f);    // #17212B sidebar
 inline const ImVec4 kCard(0.094f, 0.145f, 0.200f, 1.0f);     // #182533 cards
@@ -74,9 +74,9 @@ bool Check(const char* label, bool* v);
 // a clear button when not. Returns true when the text changed.
 bool SearchBox(const char* id, char* buf, size_t size, float width, const char* hint, const char* shortcut, bool focus);
 
-// --- Settings (Telegram-like list) ---------------------------------------
+// --- Settings (grouped list) ---------------------------------------
 inline const ImVec4 kInset(0.067f, 0.106f, 0.153f, 1.0f);  // sunken block inside a card
-// iOS/Telegram switch; returns true when toggled.
+// On/off switch; returns true when toggled.
 bool Toggle(const char* id, bool* v);
 // A sunken block of rows with a small accent title above it.
 void BeginSettingsGroup(const char* id, const char* title);

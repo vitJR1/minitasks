@@ -6,7 +6,7 @@
 
 #include "model.h"
 
-// Per logical processor load (NtQuerySystemInformation, like Task Manager's
+// Per logical processor load (NtQuerySystemInformation,
 // "logical processors" view), actual clock speed ("% Processor Performance"
 // counter x base speed) and the static topology: physical cores, SMT threads,
 // performance / efficiency cores on hybrid CPUs, caches.

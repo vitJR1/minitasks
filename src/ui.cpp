@@ -149,7 +149,7 @@ void SortRows(std::vector<int>& rows, const std::vector<T>& items, ImGuiTableSor
     if (specs) specs->SpecsDirty = false;
 }
 
-// Task Manager-like warm cell background, `frac` in [0, 1].
+// Warm cell background for heavy values, `frac` in [0, 1].
 void HeatBg(double frac) {
     if (frac < 0.02) return;
     const float f = (float)std::min(frac, 1.0);

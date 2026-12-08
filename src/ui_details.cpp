@@ -550,7 +550,7 @@ void Ui::DetailsGpu() {
     {
         TileRow t(4);
         t.Tile("Загрузка", Pct(s.gpuTotal), s.gpuEngines.empty() ? "" : "больше всего: " + s.gpuEngines.front().first,
-               LoadColor(s.gpuTotal, theme::kGreen), "Загрузка самого занятого движка видеокарты (как в диспетчере задач).");
+               LoadColor(s.gpuTotal, theme::kGreen), "Загрузка самого занятого движка видеокарты.");
         t.Tile("Выделенная память", FormatBytes(s.gpuMemUsed), Pct(vramPct) + " от " + FormatBytes(s.gpuMemTotal),
                LoadColor(vramPct, theme::kTeal));
         t.Tile("Общая память", FormatBytes(s.gpuSharedUsed), "из " + FormatBytes(s.gpuSharedTotal) + " ОЗУ",

@@ -1,4 +1,4 @@
-#include "autoruns.h"
+﻿#include "autoruns.h"
 
 #include <objbase.h>
 #include <shellapi.h>
@@ -9,7 +9,11 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
+#include <thread>
 #include <unordered_map>
+#include <unordered_set>
+#include <mutex>
 
 #include "elevation.h"
 #include "security.h"
@@ -85,10 +89,22 @@ struct VersionInfo {
 };
 
 VersionInfo ReadVersionInfo(const std::wstring& path) {
-    static std::unordered_map<std::wstring, VersionInfo> cache;  // one scan at a time
-    auto [it, isNew] = cache.try_emplace(ToLowerW(path));
-    if (!isNew) return it->second;
-    VersionInfo& vi = it->second;
+    static std::mutex m;
+    static std::unordered_map<std::wstring, VersionInfo> cache;
+    const std::wstring key = ToLowerW(path);
+    {
+        std::lock_guard lock(m);
+        if (auto it = cache.find(key); it != cache.end()) return it->second;
+    }
+    VersionInfo vi;
+    struct Store {
+        const std::wstring& k;
+        VersionInfo& v;
+        ~Store() {
+            std::lock_guard lock(m);
+            cache[k] = v;
+        }
+    } store{key, vi};
     DWORD dummy = 0;
     const DWORD size = GetFileVersionInfoSizeW(path.c_str(), &dummy);
     if (!size) return vi;
@@ -143,10 +159,7 @@ void Describe(AutoEntry& e, const std::wstring& command) {
         const VersionInfo vi = ReadVersionInfo(exe);
         e.publisher = vi.company;
         if (e.description.empty()) e.description = vi.description;
-        const SigInfo sig = signature::Verify(exe);
-        e.sigState = (uint8_t)sig.state;
-        e.signer = sig.signer;
-        e.microsoft = signature::IsMicrosoft(sig);
+        e.sigPath = exe;  // verified later, all files at once in parallel
     }
 }
 
@@ -269,7 +282,6 @@ void ScanRunKeys(AutoScan& scan) {
                 e.approvedValue = value;
                 e.enabled = ReadApproved(k.root, e.approvedKey, value);
             }
-            FinishSearch(e, scan);
             scan.entries.push_back(std::move(e));
         }
         RegCloseKey(h);
@@ -325,7 +337,6 @@ void ScanStartupFolder(AutoScan& scan, REFKNOWNFOLDERID id, bool common) {
         e.approvedKey = std::wstring(kApproved) + L"StartupFolder";
         e.approvedValue = file;
         e.enabled = ReadApproved(e.approvedRoot, e.approvedKey, file);
-        FinishSearch(e, scan);
         scan.entries.push_back(std::move(e));
     } while (FindNextFileW(h, &fd));
     FindClose(h);
@@ -358,7 +369,6 @@ void ScanWinlogon(AutoScan& scan) {
                 e.regKey = RootName(root) + L"\\" + key;
                 e.location = ToUtf8(e.regKey + L" → " + value);
                 Describe(e, part);
-                FinishSearch(e, scan);
                 scan.entries.push_back(std::move(e));
             }
         }
@@ -495,7 +505,6 @@ void ScanTaskFolder(AutoScan& scan, int cat, int catOther, ITaskFolder* folder, 
             }
             // COM-handler tasks of Windows have no file to verify; trust the folder only for them.
             if (firstExe.empty() && path.rfind("\\Microsoft\\", 0) == 0) e.microsoft = true;
-            FinishSearch(e, scan);
             scan.entries.push_back(std::move(e));
         }
     }
@@ -567,6 +576,11 @@ void ScanServiceList(AutoScan& scan, bool drivers) {
                                drivers ? "HKLM\\SYSTEM\\CurrentControlSet\\Services" : "services.msc", AutoKind::Service});
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ENUMERATE_SERVICE | SC_MANAGER_CONNECT);
     if (!scm) return;
+    HKEY services = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services", 0, KEY_READ, &services) != ERROR_SUCCESS) {
+        CloseServiceHandle(scm);
+        return;
+    }
     // The buffer may not exceed 256 KB (RPC limit), so read in pages and
     // handle each page before asking for the next one.
     std::vector<BYTE> buf(64 * 1024);
@@ -581,60 +595,69 @@ void ScanServiceList(AutoScan& scan, bool drivers) {
     for (DWORD i = 0; i < count; ++i) {
         const ENUM_SERVICE_STATUS_PROCESSW& s = list[i];
         const bool running = s.ServiceStatusProcess.dwCurrentState == SERVICE_RUNNING;
-        SC_HANDLE h = OpenServiceW(scm, s.lpServiceName, SERVICE_QUERY_CONFIG);
-        if (!h) continue;
-        DWORD size = 0;
-        QueryServiceConfigW(h, nullptr, 0, &size);
-        std::vector<BYTE> cfgBuf(size + 16);
-        auto* cfg = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(cfgBuf.data());
-        if (!QueryServiceConfigW(h, cfg, (DWORD)cfgBuf.size(), &size)) {
-            CloseServiceHandle(h);
-            continue;
-        }
-        const bool autoStart = cfg->dwStartType <= SERVICE_AUTO_START;
-        if (!autoStart && !running) {
-            CloseServiceHandle(h);
-            continue;
-        }
-        SERVICE_DELAYED_AUTO_START_INFO delayed{};
-        QueryServiceConfig2W(h, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, (LPBYTE)&delayed, sizeof(delayed), &size);
-        bool triggered = false;
-        size = 0;
-        QueryServiceConfig2W(h, SERVICE_CONFIG_TRIGGER_INFO, nullptr, 0, &size);
-        if (size) {
-            std::vector<BYTE> t(size);
-            if (QueryServiceConfig2W(h, SERVICE_CONFIG_TRIGGER_INFO, t.data(), size, &size))
-                triggered = reinterpret_cast<SERVICE_TRIGGER_INFO*>(t.data())->cTriggers > 0;
-        }
-        std::string desc;
-        size = 0;
-        QueryServiceConfig2W(h, SERVICE_CONFIG_DESCRIPTION, nullptr, 0, &size);
-        if (size) {
-            std::vector<BYTE> d(size);
-            if (QueryServiceConfig2W(h, SERVICE_CONFIG_DESCRIPTION, d.data(), size, &size)) {
-                auto* sd = reinterpret_cast<SERVICE_DESCRIPTIONW*>(d.data());
-                if (sd->lpDescription && sd->lpDescription[0] != L'@') desc = ToUtf8(sd->lpDescription);
+        // Configuration straight from the registry: much faster than asking the
+        // service manager four times per service (and most drivers are skipped).
+        HKEY key = nullptr;
+        if (RegOpenKeyExW(services, s.lpServiceName, 0, KEY_READ, &key) != ERROR_SUCCESS) continue;
+        auto dword = [&](const wchar_t* v, DWORD def) {
+            DWORD d = def, sz = sizeof(d);
+            RegGetValueW(key, nullptr, v, RRF_RT_REG_DWORD, nullptr, &d, &sz);
+            return d;
+        };
+        auto str = [&](const wchar_t* v) {
+            wchar_t b[2048];
+            DWORD sz = sizeof(b);
+            if (RegGetValueW(key, nullptr, v, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, nullptr, b, &sz) != ERROR_SUCCESS)
+                return std::wstring();
+            return std::wstring(b);
+        };
+        DWORD startType = dword(L"Start", SERVICE_DEMAND_START);
+        // Boot/system drivers that are not loaded now: either loaded at boot and
+        // unloaded since (early-launch antimalware) or meant for hardware that is not
+        // there. Only the service manager tells them apart; ask it for these few.
+        if (drivers && startType <= SERVICE_SYSTEM_START && !running) {
+            if (SC_HANDLE h = OpenServiceW(scm, s.lpServiceName, SERVICE_QUERY_CONFIG)) {
+                BYTE cb[8192];
+                DWORD need = 0;
+                if (QueryServiceConfigW(h, reinterpret_cast<QUERY_SERVICE_CONFIGW*>(cb), sizeof(cb), &need))
+                    startType = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(cb)->dwStartType;
+                CloseServiceHandle(h);
             }
         }
-        CloseServiceHandle(h);
+        const bool autoStart = startType <= SERVICE_AUTO_START;
+        if (!autoStart && !running) {
+            RegCloseKey(key);
+            continue;
+        }
+        const bool delayedStart = dword(L"DelayedAutostart", 0) != 0;
+        HKEY trig = nullptr;
+        const bool triggered = RegOpenKeyExW(key, L"TriggerInfo", 0, KEY_READ, &trig) == ERROR_SUCCESS;
+        if (trig) RegCloseKey(trig);
+        std::string desc;
+        if (const std::wstring d = str(L"Description"); !d.empty() && d[0] != L'@') desc = ToUtf8(d);
+        const std::wstring imagePath = str(L"ImagePath"), account = str(L"ObjectName");
+        RegCloseKey(key);
 
         AutoEntry e;
         e.kind = AutoKind::Service;
         e.category = autoStart ? catAuto : catOther;
         e.name = ToUtf8(s.lpDisplayName);
         e.serviceName = ToUtf8(s.lpServiceName);
-        std::wstring bin = cfg->lpBinaryPathName ? cfg->lpBinaryPathName : L"";
+        std::wstring bin = imagePath;
         if (drivers && bin.empty()) bin = L"System32\\drivers\\" + std::wstring(s.lpServiceName) + L".sys";
         e.command = ToUtf8(bin);
-        e.account = ToUtf8(cfg->lpServiceStartName ? cfg->lpServiceStartName : L"");
-        e.startType = StartTypeName(cfg->dwStartType, delayed.fDelayedAutostart != FALSE);
+        if (bin.size() > 1 && bin[0] != L'"' && bin[0] != L'\\' && bin[1] != L':' && bin.find(L'%') == std::wstring::npos &&
+            _wcsnicmp(bin.c_str(), L"system32\\", 9) != 0)
+            bin = L"\\SystemRoot\\" + bin;  // relative ImagePath of drivers ("System32\drivers\x.sys" form handled above)
+        e.account = ToUtf8(account.empty() && !drivers ? L"LocalSystem" : account);
+        e.startType = StartTypeName(startType, delayedStart);
         if (triggered) e.startType += ", по триггеру";
         e.serviceRunning = running;
         e.servicePid = drivers ? 0 : s.ServiceStatusProcess.dwProcessId;
         e.location = (drivers ? "Драйвер «" : "Служба «") + e.serviceName + "»";
         e.regKey = L"HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\" + std::wstring(s.lpServiceName);
         e.description = desc;
-        e.enabled = cfg->dwStartType != SERVICE_DISABLED;
+        e.enabled = startType != SERVICE_DISABLED;
         Describe(e, bin);
         // svchost services: the code that actually runs is the ServiceDll.
         if (!drivers && e.exeKey.size() >= 11 && e.exeKey.compare(e.exeKey.size() - 11, 11, "svchost.exe") == 0) {
@@ -644,16 +667,13 @@ void ScanServiceList(AutoScan& scan, bool drivers) {
                 const VersionInfo vi = ReadVersionInfo(dll);
                 e.publisher = vi.company;
                 if (e.description.empty()) e.description = vi.description;
-                const SigInfo sig = signature::Verify(dll);
-                e.sigState = (uint8_t)sig.state;
-                e.signer = sig.signer;
-                e.microsoft = signature::IsMicrosoft(sig);
+                e.sigPath = dll;
             }
         }
-        FinishSearch(e, scan);
         scan.entries.push_back(std::move(e));
     }
     }  // pages
+    RegCloseKey(services);
     CloseServiceHandle(scm);
 }
 
@@ -688,7 +708,6 @@ void AddExtra(AutoScan& scan, int cat, std::string name, const std::wstring& com
     e.regKey = regKey;
     e.location = ToUtf8(regKey);
     Describe(e, resolveFrom);
-    FinishSearch(e, scan);
     scan.entries.push_back(std::move(e));
 }
 
@@ -815,9 +834,61 @@ void ScanWmi(AutoScan& scan) {
             e.command = ToUtf8(command);
             e.location = "WMI root\\subscription: " + ToUtf8(q.cls);
             Describe(e, !b.empty() && q.field2 == std::wstring(L"ExecutablePath") ? L"\"" + b + L"\"" : command);
-            FinishSearch(e, scan);
             scan.entries.push_back(std::move(e));
         }
+    }
+}
+
+}  // namespace
+
+namespace {
+
+// Appends a section scanned separately, shifting its category indices.
+void Merge(AutoScan& dst, AutoScan&& part) {
+    const int off = (int)dst.categories.size();
+    for (auto& c : part.categories) dst.categories.push_back(std::move(c));
+    for (auto& e : part.entries) {
+        e.category += off;
+        dst.entries.push_back(std::move(e));
+    }
+}
+
+// Runs `fn` on its own thread with COM initialized.
+template <class Fn>
+std::thread Section(AutoScan& out, Fn fn) {
+    return std::thread([&out, fn] {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        fn(out);
+        CoUninitialize();
+    });
+}
+
+// Signature checks dominate the scan: verify every distinct file once, in parallel.
+void VerifySignatures(AutoScan& scan) {
+    std::vector<std::wstring> files;
+    {
+        std::unordered_set<std::wstring> seen;
+        for (const AutoEntry& e : scan.entries)
+            if (!e.sigPath.empty() && seen.insert(ToLowerW(e.sigPath)).second) files.push_back(e.sigPath);
+    }
+    std::vector<SigInfo> results(files.size());
+    std::atomic<size_t> next{0};
+    const unsigned n = std::clamp(std::thread::hardware_concurrency(), 2u, 8u);
+    std::vector<std::thread> pool;
+    for (unsigned i = 0; i < n; ++i)
+        pool.emplace_back([&] {
+            for (size_t k; (k = next++) < files.size();) results[k] = signature::Verify(files[k]);
+        });
+    for (auto& t : pool) t.join();
+    std::unordered_map<std::wstring, size_t> index;
+    for (size_t i = 0; i < files.size(); ++i) index[ToLowerW(files[i])] = i;
+    for (AutoEntry& e : scan.entries) {
+        if (e.sigPath.empty()) continue;
+        const SigInfo& sig = results[index[ToLowerW(e.sigPath)]];
+        e.sigState = (uint8_t)sig.state;
+        e.signer = sig.signer;
+        e.microsoft = signature::IsMicrosoft(sig);
+        e.sigPath.clear();
     }
 }
 
@@ -827,16 +898,40 @@ AutoScan ScanAutostart() {
     const double start = NowSeconds();
     AutoScan scan;
     scan.elevated = IsElevated();
+    // Independent sources in parallel; merged back in a fixed order.
+    AutoScan tasks, services, drivers;
+    std::thread tTasks = Section(tasks, [](AutoScan& s) { ScanTasks(s); });
+    std::thread tServices = Section(services, [](AutoScan& s) { ScanServiceList(s, false); });
+    std::thread tDrivers = Section(drivers, [](AutoScan& s) { ScanServiceList(s, true); });
     ScanRunKeys(scan);
     ScanStartupFolder(scan, FOLDERID_Startup, false);
     ScanStartupFolder(scan, FOLDERID_CommonStartup, true);
     ScanWinlogon(scan);
     ScanExtras(scan);
-    ScanTasks(scan);
-    ScanServiceList(scan, false);
-    ScanServiceList(scan, true);
-    ScanWmi(scan);
+    AutoScan wmi;
+    ScanWmi(wmi);
+    const double tCollectMain = NowSeconds();
+    tTasks.join();
+    tServices.join();
+    tDrivers.join();
+    const double tCollect = NowSeconds();
+    Merge(scan, std::move(tasks));
+    Merge(scan, std::move(services));
+    Merge(scan, std::move(drivers));
+    Merge(scan, std::move(wmi));
+    VerifySignatures(scan);
+    const double tSig = NowSeconds();
+    for (AutoEntry& e : scan.entries) FinishSearch(e, scan);
     scan.tookMs = (NowSeconds() - start) * 1000.0;
+    if (wcsstr(GetCommandLineW(), L"--test-autoscan")) {
+        wchar_t path[MAX_PATH];
+        GetTempPathW(MAX_PATH, path);
+        if (FILE* f = _wfopen((std::wstring(path) + L"minitasks-autoscan.txt").c_str(), L"a")) {
+            fprintf(f, "total %.0f ms, entries %zu | main sources %.0f, all collected %.0f, signatures %.0f\n", scan.tookMs,
+                    scan.entries.size(), (tCollectMain - start) * 1000, (tCollect - start) * 1000, (tSig - tCollect) * 1000);
+            fclose(f);
+        }
+    }
     return scan;
 }
 

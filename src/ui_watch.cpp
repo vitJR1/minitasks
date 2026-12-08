@@ -383,7 +383,7 @@ void Ui::DrawWatchPage() {
         tile(theme::kIconCpu, theme::kAccent, "Время ЦП", CpuTimeText(w.cpuSeconds), a, b,
              "Процессорное время за всё время отслеживания.\n1 с = одно ядро, занятое на секунду.\nПроценты — от всего процессора.");
         tile(theme::kIconMemory, theme::kPurple, "Память", FormatBytes(w.memNow), "пик " + FormatBytes(w.memPeak),
-             w.procsSeen ? "процессов было: " + std::to_string(w.procsSeen) : std::string(), "Частный рабочий набор (как в диспетчере задач)");
+             w.procsSeen ? "процессов было: " + std::to_string(w.procsSeen) : std::string(), "Частный рабочий набор: память, которую занимает только этот процесс");
         snprintf(a, sizeof(a), "сейчас %.0f%% · пик %.0f%%", w.gpuNow, w.gpuPeak);
         snprintf(b, sizeof(b), "%.0f%%", w.gpuNow);
         tile(theme::kIconGpu, theme::kGreen, "GPU", b, a,

@@ -1,4 +1,4 @@
-// "Settings" page: Telegram-like list of sunken groups; changes apply at once.
+// "Settings" page: list of sunken groups; changes apply at once.
 #include "ui.h"
 
 #include <shellapi.h>

@@ -5,7 +5,7 @@
 #include <vector>
 
 // Per-process GPU load and video memory from the "GPU Engine" / "GPU Process
-// Memory" performance counters (the same source Task Manager uses).
+// Memory" performance counters.
 struct GpuSample {
     struct Proc {
         float util = 0;        // % — busiest engine type of the process

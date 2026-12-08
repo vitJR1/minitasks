@@ -1,4 +1,4 @@
-// Packet capture view (Wireshark-style) for one application, opened from the
+// Packet capture view for one application, opened from the
 // "Network" page or a process' context menu.
 #include "ui.h"
 
@@ -163,7 +163,7 @@ void Ui::DrawCaptureView() {
         ofn.lpstrDefExt = L"pcap";
         ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
         if (GetSaveFileNameW(&ofn)) {
-            if (SavePcap(file, packets_)) SetStatus("Сохранено: " + ToUtf8(file) + " — откройте в Wireshark", false);
+            if (SavePcap(file, packets_)) SetStatus("Сохранено: " + ToUtf8(file), false);
             else SetStatus("Не удалось сохранить файл", true);
         }
     }

@@ -4,7 +4,7 @@
 
 struct Settings {
     int intervalMs = 1000;        // sampling period
-    float cpuThreshold = 25.0f;   // % of the whole machine (Task Manager convention)
+    float cpuThreshold = 25.0f;   // % of the whole machine
     int cpuSustainSec = 30;       // how long the averaged CPU must stay above the threshold
     int ramThresholdMb = 1536;    // private working set of the app group
     int ramGrowthMb = 200;        // memory growth that counts as a possible leak...

@@ -23,7 +23,7 @@ struct ProcInfo {
     std::wstring path;        // full image path; empty if access denied
     int group = -1;           // index into Snapshot::groups
     float cpu = 0;            // % of the whole machine
-    uint64_t privateWs = 0;   // private working set ("Memory" in Task Manager)
+    uint64_t privateWs = 0;   // private working set
     uint64_t workingSet = 0;
     uint64_t commit = 0;      // private bytes
     double ioBps = 0;         // read + write bytes/sec

@@ -9,7 +9,7 @@
 #include <unordered_set>
 #include <vector>
 
-// Packet capture for one application, Wireshark-style, without a driver:
+// Packet capture for one application, without a driver:
 // Windows' own NDIS packet capture filter (the one behind
 // "netsh trace capture=yes") through the ETW provider
 // Microsoft-Windows-NDIS-PacketCapture. Packets carry no PID, so they are
@@ -61,7 +61,7 @@ private:
     uint64_t nextNo_ = 1;
 };
 
-// Writes packets as a classic .pcap file (Ethernet link type), readable by Wireshark.
+// Writes packets as a classic .pcap file (Ethernet link type).
 bool SavePcap(const std::wstring& path, const std::vector<CapturedPacket>& packets);
 const char* ProtoName(uint8_t proto);
 std::string TcpFlagsText(uint8_t flags);

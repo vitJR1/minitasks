@@ -44,6 +44,7 @@ struct AutoEntry {
 
     std::wstring regKey;       // for "open in Registry Editor", e.g. HKEY_CURRENT_USER\Software\...\Run
     std::wstring file;         // shortcut file for startup-folder entries
+    std::wstring sigPath;      // file whose signature is checked (exe or service DLL); scan-internal
 
     // Services
     std::string serviceName, startType, account, serviceDll;
@@ -63,8 +64,8 @@ struct AutoScan {
     bool elevated = false;
 };
 
-// Slow (hundreds of ms, COM + version resources): call from a worker thread
-// that has called CoInitializeEx.
+// Takes a second or so (COM, registry, signature checks in parallel): call from a
+// worker thread that has called CoInitializeEx (MTA).
 AutoScan ScanAutostart();
 bool SetStartupApproved(AutoEntry& e, bool enable, std::string& error);
 void OpenInRegedit(const std::wstring& key);
