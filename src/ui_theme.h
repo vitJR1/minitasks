@@ -67,6 +67,9 @@ void Sparkline(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::deque<float>& v, s
 void HeadersRow();
 // Title text in the bold font, `size` relative to the base font.
 void Title(const char* text, float size = 1.25f);
+// Draws a one-glyph icon so that its visible pixels are centred on (cx, cy):
+// icon glyphs sit higher or lower in the line than letters.
+void IconCentered(ImDrawList* dl, float cx, float cy, const char* icon, ImU32 col);
 // Compact radio button / checkbox sized to the text line, framed and accent when on.
 bool Radio(const char* label, bool active);
 bool Check(const char* label, bool* v);

@@ -333,6 +333,24 @@ void Title(const char* text, float size) {
     ImGui::PopFont();
 }
 
+void IconCentered(ImDrawList* dl, float cx, float cy, const char* icon, ImU32 col) {
+    // Decode the first UTF-8 code point.
+    const unsigned char* u = reinterpret_cast<const unsigned char*>(icon);
+    unsigned c = u[0];
+    if (c >= 0xF0) c = ((c & 0x07) << 18) | ((u[1] & 0x3F) << 12) | ((u[2] & 0x3F) << 6) | (u[3] & 0x3F);
+    else if (c >= 0xE0) c = ((c & 0x0F) << 12) | ((u[1] & 0x3F) << 6) | (u[2] & 0x3F);
+    else if (c >= 0xC0) c = ((c & 0x1F) << 6) | (u[1] & 0x3F);
+    ImFontBaked* baked = ImGui::GetFontBaked();
+    const ImFontGlyph* g = baked ? baked->FindGlyph((ImWchar)c) : nullptr;
+    if (!g) {
+        const ImVec2 ts = ImGui::CalcTextSize(icon);
+        dl->AddText(ImVec2(cx - ts.x * 0.5f, cy - ts.y * 0.5f), col, icon);
+        return;
+    }
+    const float x = std::floor(cx - (g->X0 + g->X1) * 0.5f), y = std::floor(cy - (g->Y0 + g->Y1) * 0.5f + 0.5f);
+    dl->AddText(ImVec2(x, y), col, icon);
+}
+
 namespace {
 bool ChoiceItem(const char* label, bool on, bool round) {
     const float s = g_scale;
@@ -387,8 +405,8 @@ bool SearchBox(const char* id, char* buf, size_t size, float width, const char* 
     const float padL = 14 * s + iconW + 9 * s;
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 100.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padL, 7 * s));
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, kInset);
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.09f, 0.13f, 0.18f, 1));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.10f, 0.14f, 0.19f, 1));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.12f, 0.165f, 0.22f, 1));
     ImGui::PushStyleColor(ImGuiCol_FrameBgActive, kInset);
     ImGui::SetNextItemWidth(width);
     if (focus) ImGui::SetKeyboardFocusHere();
@@ -402,7 +420,7 @@ bool SearchBox(const char* id, char* buf, size_t size, float width, const char* 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRect(ImVec2(p.x + 0.5f, p.y + 0.5f), ImVec2(q.x - 0.5f, q.y - 0.5f),
                 active ? U32(kAccent, 0.8f) : IM_COL32(255, 255, 255, hov ? 36 : 20), h * 0.5f, 0, (active ? 1.5f : 1.0f) * s);
-    dl->AddText(ImVec2(p.x + 14 * s, cy - ImGui::GetFontSize() * 0.5f), U32(active ? kAccent : kTextDim), kIconSearch);
+    IconCentered(dl, p.x + 14 * s + iconW * 0.5f, cy, kIconSearch, U32(active ? kAccent : kTextDim));
     if (buf[0]) {
         // Clear button.
         const float d = h - 10 * s;
@@ -429,9 +447,12 @@ bool SearchBox(const char* id, char* buf, size_t size, float width, const char* 
     } else if (shortcut && !active) {
         const float fs = ImGui::GetFontSize() * 0.8f;
         const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0, shortcut);
-        const ImVec2 b2(q.x - 8 * s, cy + ts.y * 0.5f + 3 * s), b1(b2.x - ts.x - 12 * s, cy - ts.y * 0.5f - 3 * s);
-        dl->AddRectFilled(b1, b2, U32(kHover), 6 * s);
-        dl->AddText(ImGui::GetFont(), fs, ImVec2(b1.x + 6 * s, b1.y + 3 * s), U32(kTextDim), shortcut);
+        const float bh = std::floor(h - 12 * s), bw = std::floor(ts.x + 14 * s);
+        const ImVec2 b1(std::floor(q.x - 7 * s - bw), std::floor(cy - bh * 0.5f)), b2(b1.x + bw, b1.y + bh);
+        dl->AddRectFilled(b1, b2, IM_COL32(255, 255, 255, 16), bh * 0.5f);
+        dl->AddRect(b1, b2, IM_COL32(255, 255, 255, 22), bh * 0.5f, 0, 1.0f * s);
+        dl->AddText(ImGui::GetFont(), fs, ImVec2(std::floor(b1.x + (bw - ts.x) * 0.5f), std::floor(cy - ts.y * 0.5f)), U32(kTextDim),
+                    shortcut);
     }
     ImGui::PopID();
     return changed;

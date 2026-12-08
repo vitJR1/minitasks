@@ -1,4 +1,6 @@
 // "Network" page: traffic per process (ETW) and TCP connections (always).
+#include <cfloat>
+#include <cmath>
 #include "ui.h"
 
 #include <algorithm>
@@ -46,35 +48,44 @@ void Ui::DrawNetworkPage() {
             }
         }
     }
+    ImGui::Dummy(ImVec2(0, 2 * sc));
     // --- Totals for the whole machine: received, sent, both.
     {
-        const float gap = 14 * sc, h = 3.7f * em;
+        const float gap = 14 * sc, pad = 12 * sc;
+        const float lineH = ImGui::GetTextLineHeight(), valueSize = ImGui::GetStyle().FontSizeBase * 1.45f;
+        const float h = std::floor(pad + lineH + 4 * sc + valueSize + pad);
         const float w = (ImGui::GetContentRegionAvail().x - gap * 2) / 3;
         const ImVec2 origin = ImGui::GetCursorScreenPos();  // all three tiles from one point: same height
         int index = 0;
         auto tile = [&](const char* icon, const ImVec4& col, const char* label, const std::string& value, const std::string& rate) {
             ImDrawList* dl = ImGui::GetWindowDrawList();
-            const ImVec2 p(origin.x + index++ * (w + gap), origin.y);
+            const ImVec2 p(std::floor(origin.x + index++ * (w + gap)), origin.y), q(std::floor(p.x + w), p.y + h);
             const float r = 12 * sc;
-            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(theme::kInset), r);
-            dl->AddRect(ImVec2(p.x + 0.5f, p.y + 0.5f), ImVec2(p.x + w - 0.5f, p.y + h - 0.5f), IM_COL32(0, 0, 0, 90), r, 0, 2 * sc);
-            ImGui::SetCursorScreenPos(ImVec2(p.x + 14 * sc, p.y + 8 * sc));
-            ImGui::TextColored(col, "%s", icon);
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", label);
-            ImGui::SetCursorScreenPos(ImVec2(p.x + 14 * sc, p.y + 8 * sc + ImGui::GetTextLineHeightWithSpacing()));
-            ImGui::PushFont(theme::Bold(), ImGui::GetStyle().FontSizeBase * 1.45f);
-            ImGui::TextUnformatted(value.c_str());
-            ImGui::PopFont();
-            ImGui::SameLine();
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6 * sc);
-            ImGui::TextDisabled("сейчас %s", rate.c_str());
+            dl->AddRectFilled(p, q, ImGui::GetColorU32(theme::kInset), r);
+            dl->AddRect(ImVec2(p.x + 0.5f, p.y + 0.5f), ImVec2(q.x - 0.5f, q.y - 0.5f), IM_COL32(0, 0, 0, 90), r, 0, 2 * sc);
+            float x = p.x + pad + 2 * sc, y = p.y + pad;
+            (void)icon;  // a colored dot reads better than thin arrow glyphs
+            const float dot = 4 * sc;
+            dl->AddCircleFilled(ImVec2(x + dot, y + lineH * 0.5f + 1.5f * sc), dot, ImGui::GetColorU32(col), 16);
+            dl->AddText(ImVec2(x + dot * 2 + 8 * sc, y), ImGui::GetColorU32(theme::kTextDim), label);
+            y += lineH + 4 * sc;
+            ImFont* bold = theme::Bold() ? theme::Bold() : ImGui::GetFont();
+            dl->AddText(bold, valueSize, ImVec2(x, y), ImGui::GetColorU32(theme::kText), value.c_str());
+            // Rate in the small font on the value's baseline.
+            const float vw = bold->CalcTextSizeA(valueSize, FLT_MAX, 0, value.c_str()).x;
+            const std::string now = "сейчас " + rate;
+            const float small = ImGui::GetFontSize() * 0.92f;
+            dl->AddText(ImGui::GetFont(), small, ImVec2(x + vw + 9 * sc, y + (valueSize - small) * 0.78f),
+                        ImGui::GetColorU32(theme::kTextDim), now.c_str());
+            if (ImGui::IsMouseHoveringRect(p, q) && ImGui::IsWindowHovered())
+                ImGui::SetTooltip("%s: %s\nСкорость сейчас: %s", label, value.c_str(), rate.c_str());
         };
         tile("↓", theme::kAccent, "Принято", FormatBytes(s.netRecvTotal), FormatRate(s.netRecvBps));
         tile("↑", theme::kPink, "Отдано", FormatBytes(s.netSendTotal), FormatRate(s.netSendBps));
         tile("Σ", theme::kGreen, "Всего", FormatBytes(s.netRecvTotal + s.netSendTotal), FormatRate(s.netRecvBps + s.netSendBps));
         ImGui::SetCursorScreenPos(origin);
         ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, h));
+        ImGui::Dummy(ImVec2(0, 1 * sc));
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.86f);
         ImGui::TextDisabled("По всем сетевым адаптерам с запуска minitasks (%s). В таблице ниже — по процессам.",
                             FormatFileTimeClock(mon_.Tracker().ObservedSince(), false).c_str());
